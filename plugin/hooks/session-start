@@ -563,6 +563,11 @@ def handle(event: dict) -> dict:
         output["hookSpecificOutput"]["additionalContext"] += (
             "\n\n## Unattended mode is on\nNo one will answer questions in this session: follow the shared rules' "
             "Unattended mode.")
+        if os.environ.get("SEAMS_GATE_MAIN_COMMITS") == "1":       # the opt-in seams_gate.gates_main_commits reads
+            output["hookSpecificOutput"]["additionalContext"] += (
+                "\nSEAMS_GATE_MAIN_COMMITS is on: this session's own code commit is held to the builder's rule, so run "
+                "`seams:grill` (or `diagnosing-bugs` for a bug), then `seams:implement` and `tdd` before it; a pull, "
+                "rebase or merge counts as a commit, and a documentation-only commit needs just a route.")
         output["systemMessage"] = "\n".join(filter(None, (output.get("systemMessage"),
             "Seams: unattended mode is on: questions take their recommended option, recorded as auto-answered.")))
     return output

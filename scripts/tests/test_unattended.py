@@ -23,10 +23,11 @@ STOPPING_SKILLS = ("grill", "to-spec", "to-tickets", "implement", "finishing-a-d
                    "foundations", "incident", "pr-review", "distill")
 
 
-def run_hook(name: str, event: dict, unattended: bool) -> dict:
+def run_hook(name: str, event: dict, unattended: bool, extra: dict = None) -> dict:
     home = tempfile.mkdtemp()
-    env = {k: v for k, v in os.environ.items() if k not in ("SEAMS_UNATTENDED", "CLAUDE_CONFIG_DIR")}
-    env.update(HOME=home, CLAUDE_PLUGIN_ROOT=str(PLUGIN), PYTHONDONTWRITEBYTECODE="1")
+    env = {k: v for k, v in os.environ.items()
+           if k not in ("SEAMS_UNATTENDED", "SEAMS_GATE_MAIN_COMMITS", "CLAUDE_CONFIG_DIR")}
+    env.update(HOME=home, CLAUDE_PLUGIN_ROOT=str(PLUGIN), PYTHONDONTWRITEBYTECODE="1", **(extra or {}))
     if unattended:
         env["SEAMS_UNATTENDED"] = "1"
     done = subprocess.run([sys.executable, str(PLUGIN / "hooks" / name)], input=json.dumps(event),
@@ -99,6 +100,17 @@ class SwitchedOnByTheEnvironment(unittest.TestCase):
         self.assertIn("Unattended mode is on", context(on))
         self.assertIn("unattended", (on.get("systemMessage") or "").lower())
         self.assertNotIn("Unattended mode is on", context(off))
+
+    def test_the_session_start_says_when_the_main_sessions_commits_are_gated(self):
+        # An opted-in main session hears the commit rule before its first commit is refused, not from the refusal.
+        event = {"session_id": "s1", "hook_event_name": "SessionStart", "source": "startup"}
+        gated = context(run_hook("session-start", event, True, {"SEAMS_GATE_MAIN_COMMITS": "1"}))
+        self.assertIn("SEAMS_GATE_MAIN_COMMITS", gated)
+        for words in ("this session's own code commit", "seams:grill", "seams:implement", "tdd"):
+            self.assertIn(words, gated)
+        self.assertNotIn("SEAMS_GATE_MAIN_COMMITS", context(run_hook("session-start", event, True)))
+        self.assertNotIn("SEAMS_GATE_MAIN_COMMITS",
+                         context(run_hook("session-start", event, False, {"SEAMS_GATE_MAIN_COMMITS": "1"})))
 
     def test_a_builder_is_briefed_and_a_read_only_agent_is_not(self):
         builder = {"session_id": "s1", "hook_event_name": "SubagentStart", "agent_id": "a1",

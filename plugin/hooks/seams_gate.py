@@ -259,7 +259,8 @@ def decide_pre_tool_use(event: dict, ledger: dict, config_dir: str | None = None
         if missing:
             return {"decision": "deny", "reason": seams_ledger.handover_reason(missing), "change": None}
         return {"decision": "allow", "reason": None, "change": None}
-    commit = overnight and bool(agent_id) and _commits(event)       # a builder's; the lead's merges are reviewed
+    # a builder's; the lead's merges are reviewed, unless the main session is itself a builder (an opt-in switch)
+    commit = overnight and (bool(agent_id) or gates_main_commits()) and _commits(event)
     if change is None and commit:               # an alias or inline code the classifier reads as no write
         change = {"tool": event.get("tool_name") or "", "label": "a commit", "doc": False}   # unread: counted as code
     if change is None:
@@ -321,6 +322,13 @@ def _touches_ledger(event: dict) -> bool:
     return tool in ("Bash", "Monitor", "PowerShell") and named
 
 
+def gates_main_commits() -> bool:
+    """SEAMS_GATE_MAIN_COMMITS=1 in the launch environment: overnight, the main session's own code commit is held to the
+    same steps as a builder's, for teams whose builders run as main sessions. Off by default; read like SEAMS_UNATTENDED,
+    so a command run in the session cannot change it."""
+    return os.environ.get("SEAMS_GATE_MAIN_COMMITS") == "1"
+
+
 def missing_for_commit(ledger: dict, agent_id: object) -> list:
     """The steps a commit still needs from this agent's own history: its design step, `implement` and tdd. Code review
     and verification come after the commit, as implement orders them, and are checked at the handover
@@ -332,7 +340,7 @@ def missing_for_commit(ledger: dict, agent_id: object) -> list:
 
 
 def overnight_commit_reason(missing: list) -> str:
-    return (f"{REFUSAL_PREFIX}in unattended mode a commit of code runs the whole Seams flow first, and this agent "
+    return (f"{REFUSAL_PREFIX}in unattended mode a commit of code runs the whole Seams flow first, and this session "
             f"has not yet run {', '.join(missing)}. Invoke {missing[0]} with the Skill tool and carry the work "
             "through it, then commit; a commit that changes only documentation needs just a route.")
 

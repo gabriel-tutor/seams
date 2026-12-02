@@ -27,6 +27,7 @@ import seams_ledger  # noqa: E402  (the ledger, the prompts and the done-check)
 import seams_shell as shell  # noqa: E402  (the shell reader)
 
 os.environ.pop("SEAMS_UNATTENDED", None)       # the day gate, unless a test sets unattended mode itself
+os.environ.pop("SEAMS_GATE_MAIN_COMMITS", None)   # likewise the opt-in for main-session commits, set in opted-in shells
 
 
 class ClassifyCommand(unittest.TestCase):
@@ -1222,6 +1223,35 @@ class OvernightFullFlow(unittest.TestCase):
             self.assertEqual(self.commit("builder-5")["decision"], "deny", "a builder under the lead's pr-review too")
         with mock.patch.dict(os.environ, {"SEAMS_UNATTENDED": ""}):
             self.assertEqual(self.commit("builder-9")["decision"], "allow", "by day any route covers a commit")
+
+    def test_the_main_sessions_commit_overnight_is_gated_only_when_opted_in(self):
+        # A team whose builders run as main sessions, not subagents, opts in with SEAMS_GATE_MAIN_COMMITS=1: the main
+        # session's own code commit overnight is then held to the same steps as a builder's. Off, nothing changes.
+        self.changed("src/a.ts")
+        self.ran(None, "seams:trivial")
+        with mock.patch.dict(os.environ, {"SEAMS_UNATTENDED": "1", "SEAMS_GATE_MAIN_COMMITS": "1"}):
+            refused = self.commit()
+            self.assertEqual(refused["decision"], "deny", "opted in, a main session's code commit needs the flow")
+            for step in ("seams:grill", "seams:implement", "tdd"):
+                self.assertIn(step, refused["reason"])
+            self.ran(None, "seams:grill", "tdd")
+            self.assertIn("seams:implement", self.commit()["reason"], "every missing step is still named")
+            self.ran(None, "seams:implement")
+            self.assertEqual(self.commit()["decision"], "allow", "the whole flow run, the commit passes")
+        self.ledger = seams_ledger.empty_ledger("s2")
+        self.ran(None, "seams:trivial")
+        for label, env in (("unset", {"SEAMS_UNATTENDED": "1"}),
+                           ("empty", {"SEAMS_UNATTENDED": "1", "SEAMS_GATE_MAIN_COMMITS": ""}),
+                           ("not exactly 1", {"SEAMS_UNATTENDED": "1", "SEAMS_GATE_MAIN_COMMITS": "true"}),
+                           ("by day", {"SEAMS_UNATTENDED": "", "SEAMS_GATE_MAIN_COMMITS": "1"})):
+            with self.subTest(label), mock.patch.dict(os.environ, env):
+                if label == "unset":
+                    os.environ.pop("SEAMS_GATE_MAIN_COMMITS", None)
+                self.assertEqual(self.commit()["decision"], "allow", "the switch off or by day changes nothing")
+        with mock.patch.dict(os.environ, {"SEAMS_UNATTENDED": "1", "SEAMS_GATE_MAIN_COMMITS": "1"}):
+            self.changed("README.md")
+            (self.repo / "src" / "a.ts").unlink()
+            self.assertEqual(self.commit()["decision"], "allow", "opted in, a documentation-only commit needs only a route")
 
     def test_a_documentation_only_commit_needs_only_a_route(self):
         self.changed("README.md", ".scratch/f/progress.md", "docs/a.md")
