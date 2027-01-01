@@ -10,8 +10,8 @@
 `list` and `remove` are the sweep of merged work. A candidate is clean and merged. Clean: `git status` succeeds and shows nothing uncommitted or untracked, and any
 ignored file is throwaway, since `git worktree remove` deletes ignored files: one a build or a test run writes anew
 (node_modules/, caches, build output, test-results/, *.log), or a folder of any name that holds only such files. A name
-a person gives a folder too (build, dist, target, coverage, test-results) counts only where the ignore rule names it; any
-other way in, the files inside are looked at. Beside *.log files in an ignored folder a log rotator's own record counts
+a person gives a folder too (build, dist, target, coverage, test-results, playwright-report) counts only where the
+ignore rule names it; any other way in, the files inside are looked at. Beside *.log files in an ignored folder a log rotator's own record counts
 as well: .<40 hex digits>-audit.json, as winston-daily-rotate-file 5.0.0 names it (daily-rotate-file.js, `audit_file`)
 and file-stream-rotator 0.6.1 writes it (FileStreamRotator.js, `writeAuditLog`): a JSON object of `keep`, `auditLog` (its
 own path), `files` (a list) and `hashType`, and nothing else. A
@@ -132,9 +132,10 @@ def throwaway(name, names):
 
 
 def ruled_by_name(path, name):
-    """Whether the rule that ignores this entry ends in its own name: `target/` does, `private/*` does not."""
+    """Whether the rule that ignores this entry ends in its own name: `target/` does; `private/*` and
+    `!target/`, which takes it back in, do not."""
     rule = re.match(r".*?:\d+:(.*)\t", git(path, "check-ignore", "-v", "./" + name, check=False).stdout)   # file:line:rule
-    return bool(rule) and os.path.basename(rule[1].rstrip("/")) == os.path.basename(name)
+    return bool(rule) and not rule[1].startswith("!") and os.path.basename(rule[1].rstrip("/")) == os.path.basename(name)
 
 
 def rotator_record(folder, file, files):
@@ -144,9 +145,9 @@ def rotator_record(folder, file, files):
     try:
         with open(os.path.join(folder, file), encoding="utf-8") as f:
             record = json.load(f)
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         return False
-    return isinstance(record, dict) and set(record) <= {"keep", "auditLog", "files", "hashType"} \
+    return isinstance(record, dict) and set(record) == {"keep", "auditLog", "files", "hashType"} \
         and isinstance(record.get("files"), list) and os.path.basename(str(record.get("auditLog"))) == file
 
 

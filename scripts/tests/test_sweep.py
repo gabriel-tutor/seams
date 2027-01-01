@@ -303,6 +303,13 @@ class DoneTest(Repository):
         self.refused(swept, "not clean", "private/target/notes.md")
         self.assertEqual(self.done(built)["refused"], {})
 
+    def test_a_rule_that_takes_a_build_s_folder_back_in_does_not_count_as_naming_it(self):
+        self.ignore("/*", "!/build/", "*.env")
+        path = self.worktree("kept", commit=False)
+        (path / "build").mkdir()
+        (path / "build" / "prod.env").write_text("only here\n")
+        self.refused(path, "not clean", "build/prod.env")
+
     def rotated(self, name, text, log=True):
         """A worktree whose ignored logs/ holds a log and what a log rotator names its record."""
         path = self.worktree(name)
@@ -324,6 +331,8 @@ class DoneTest(Repository):
         for name, text, log in (("alone", record, False), ("findings", '{"findings": ["only here"]}', True),
                                 ("listed", '["auditLog", "files"]', True), ("broken", record[:-1], True),
                                 ("elsewhere", record.replace("-audit.json", "-other.json"), True),
+                                ("fewer", record.replace('"hashType": "sha256"', '"keep": {}'), True),
+                                ("deep", "[" * 200_000, True),
                                 ("more", record.replace('"keep"', '"notes": "only here", "keep"'), True)):
             with self.subTest(name=name):
                 self.refused(self.rotated(name, text, log), "not clean", "-audit.json")
