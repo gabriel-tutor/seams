@@ -310,6 +310,85 @@ class DoneTest(Repository):
         (path / "build" / "prod.env").write_text("only here\n")
         self.refused(path, "not clean", "build/prod.env")
 
+    def test_a_folder_taken_back_in_that_holds_only_an_ignored_secret_stays(self):
+        (self.main / ".gitignore").write_text(".env\n!/build/\n")
+        git(self.main, "add", ".gitignore")
+        git(self.main, "commit", "-qm", "ignore")
+        path = self.worktree("secret", commit=False)
+        (path / "build").mkdir()
+        (path / "build" / ".env").write_text("TOKEN=x\n")
+        self.assertEqual(git(path, "status", "--porcelain", "--ignored"), "!! build/")   # git names the folder alone
+        self.refused(path, "not clean", "build/.env")
+        self.assertEqual((path / "build" / ".env").read_text(), "TOKEN=x\n")
+
+    def test_the_rule_is_read_right_whatever_the_folders_are_called(self):
+        odd = 'a:1:build\t"é'                                   # a colon, a tab, a quote, a letter outside ASCII
+        (self.main / odd).mkdir()
+        (self.main / odd / ".gitignore").write_text("build/\ntarget*/\n")
+        git(self.main, "add", ".")
+        git(self.main, "commit", "-qm", "odd names")
+        named, other = self.worktree("named"), self.worktree("other")
+        for path, folder in ((named, "build"), (other, "target")):
+            (path / odd / folder).mkdir()
+            (path / odd / folder / "app.js").write_text("x\n")
+        self.refused(other, "not clean", "target/app.js")
+        self.assertEqual(self.done(named)["refused"], {})
+
+    def git_that(self, command, does):
+        """A git that runs `does` (shell) for `command` and is the real one for everything else."""
+        (self.bin / "git").write_text(f"#!/bin/sh\ncase \"$*\" in *'{command}'*) {does};; esac\n"
+                                      f"exec '{shutil.which('git')}' \"$@\"\n")
+        (self.bin / "git").chmod(0o755)
+        self.addCleanup((self.bin / "git").unlink, missing_ok=True)
+
+    def test_an_answer_git_did_not_give_in_full_proves_nothing(self):
+        self.ignore("build/")
+        path = self.worktree("unsure")
+        (path / "build").mkdir()
+        (path / "build" / "app.js").write_text("x\n")
+        whole = r"printf '.gitignore\000001\000build/\000./build\000'"
+        for command, does, why in (
+                ("check-ignore", f"{whole}; exit 128", "build/app.js"),
+                ("check-ignore", r"printf '.gitignore\000001\000build/\000'; exit 0", "build/app.js"),
+                ("check-ignore", f"{whole}; {whole}; exit 0", "build/app.js"),
+                ("check-ignore", "exit 0", "build/app.js"),
+                ("status --porcelain", "echo 'warning: could not open directory' >&2; exit 0", "could not open directory"),
+                ("ls-files", "exit 128", "could not be checked"),
+                ("rev-parse --absolute-git-dir", "exit 128", "could not be checked")):
+            with self.subTest(command=command, does=does):
+                self.git_that(command, does)
+                self.refused(path, why)
+        (self.bin / "git").unlink()
+        self.assertEqual(self.done(path)["refused"], {})
+
+    def test_a_folder_git_could_not_read_holds_it(self):
+        path = self.worktree("unread")
+        sealed = path / "mine"
+        sealed.mkdir()
+        (sealed / "notes.md").write_text("only here\n")
+        sealed.chmod(0o000)
+        self.addCleanup(lambda: sealed.exists() and sealed.chmod(0o755))
+        self.refused(path, "mine")
+        self.assertIn(str(path), git(self.main, "worktree", "list"))
+
+    def test_a_folder_s_name_proves_nothing_for_a_plain_file(self):
+        self.ignore("venv", "build", "logs/")
+        for name, file in (("one", "venv"), ("two", "build"), ("three", "logs/.cache")):
+            with self.subTest(file=file):
+                path = self.worktree(name)
+                (path / file).parent.mkdir(exist_ok=True)
+                (path / file).write_text("only here\n")
+                self.refused(path, "not clean", file)
+
+    def test_its_own_link_to_another_folder_s_packages_goes_with_it(self):
+        self.ignore("node_modules")
+        (self.main / "node_modules").mkdir()
+        (self.main / "node_modules" / "x.js").write_text("x\n")
+        path = self.worktree("linking")
+        (path / "node_modules").symlink_to(self.main / "node_modules")
+        self.assertEqual(self.done(path)["refused"], {})
+        self.assertTrue((self.main / "node_modules" / "x.js").exists())
+
     def rotated(self, name, text, log=True):
         """A worktree whose ignored logs/ holds a log and what a log rotator names its record."""
         path = self.worktree(name)
@@ -332,6 +411,10 @@ class DoneTest(Repository):
                                 ("listed", '["auditLog", "files"]', True), ("broken", record[:-1], True),
                                 ("elsewhere", record.replace("-audit.json", "-other.json"), True),
                                 ("fewer", record.replace('"hashType": "sha256"', '"keep": {}'), True),
+                                ("path", record.replace('"auditLog": "', '"auditLog": ["').replace('.json"', '.json"]'), True),
+                                ("kept", record.replace('"amount": 30', '"amount": 30, "why": "only here"'), True),
+                                ("noted", record.replace('"hash": "ab"', '"hash": "ab", "note": "only here"'), True),
+                                ("words", record.replace('"files": [', '"files": ["only here", '), True),
                                 ("deep", "[" * 200_000, True),
                                 ("more", record.replace('"keep"', '"notes": "only here", "keep"'), True)):
             with self.subTest(name=name):
@@ -508,7 +591,7 @@ class DoneTest(Repository):
         sealed.mkdir(parents=True)
         (sealed / "x").write_text("x\n")
         (path / "build" / "big").write_bytes(b"x" * 100_000)
-        sealed.chmod(0o000)          # du can't read it all either
+        sealed.chmod(0o555)          # git can read it, not empty it
         self.addCleanup(lambda: sealed.parent.exists() and sealed.chmod(0o755))
         self.refused(path, "partly removed", str(path), "KB")
 

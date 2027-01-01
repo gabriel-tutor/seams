@@ -14,7 +14,8 @@ a person gives a folder too (build, dist, target, coverage, test-results, playwr
 ignore rule names it; any other way in, the files inside are looked at. Beside *.log files in an ignored folder a log rotator's own record counts
 as well: .<40 hex digits>-audit.json, as winston-daily-rotate-file 5.0.0 names it (daily-rotate-file.js, `audit_file`)
 and file-stream-rotator 0.6.1 writes it (FileStreamRotator.js, `writeAuditLog`): a JSON object of `keep`, `auditLog` (its
-own path), `files` (a list) and `hashType`, and nothing else. A
+own path), `files` (each a `date`, a `name` and a `hash`) and `hashType`, and nothing else. What can't be read, or an
+answer git did not give in full, is never throwaway. A
 committed .DS_Store that the Mac changed or deleted doesn't count as a change: git would still refuse, so just before
 the removal exactly those files are put back as committed (`git checkout -- <them>`), never forced. A staged or
 untracked one does count. Merged: its HEAD is a commit of the base branch, local or on origin, and work was committed in it
@@ -57,14 +58,14 @@ sys.dont_write_bytecode = True
 
 REGENERABLE = {"node_modules", ".venv", "venv", "__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache", ".tox",
                "dist", "build", ".next", ".nuxt", ".turbo", ".parcel-cache", ".cache", "coverage", "target", ".gradle",
-               ".expo", ".DS_Store", "test-results", "playwright-report"}
+               ".expo", "test-results", "playwright-report"}
 # Names a person gives a folder too: they count only where the ignore rule names them (ruled_by_name).
 AMBIGUOUS = {"dist", "build", "coverage", "target", "test-results", "playwright-report"}
 
 
-def git(repo, *args, check=True):
+def git(repo, *args, check=True, stdin=None):
     out = subprocess.run(["git", "--no-optional-locks", "-C", str(repo), *args], capture_output=True,
-                         encoding="utf-8", errors="surrogateescape")
+                         encoding="utf-8", errors="surrogateescape", input=stdin)
     if check and out.returncode != 0:
         print(f"git {' '.join(args)}: {out.stderr.strip()}", file=sys.stderr)
         raise SystemExit(1)
@@ -112,8 +113,8 @@ def pr_merged_at(repo, branch, head):
 def changes(path):
     """[(git's two-letter code, file)] from `git status`, ignored files included, or a text saying why it failed."""
     out = git(path, "status", "--porcelain", "-z", "--ignored", "--untracked-files=normal", check=False)
-    if out.returncode != 0:
-        return "git status failed: " + out.stderr.strip()
+    if out.returncode != 0 or out.stderr:      # a folder it can't read is only a warning, and missing from the answer
+        return "git status failed or warned: " + out.stderr.strip()
     found, fields = [], iter(out.stdout.split("\0"))
     for field in filter(None, fields):
         found.append((field[:2], field[3:]))
@@ -127,15 +128,21 @@ def by_the_mac(code, name):
     return code in (" M", " D") and os.path.basename(name) == ".DS_Store"
 
 
-def throwaway(name, names):
-    return name in names or name.endswith((".pyc", ".log"))
+def throwaway(full, names):
+    """Whether this one entry is throwaway: a file by what it is, a folder, or a link in its place, by `names`."""
+    name, link = os.path.basename(full), os.path.islink(full)
+    if os.path.isdir(full) and not link:
+        return name in names
+    return name == ".DS_Store" or name.endswith((".pyc", ".log")) or (link and name in names)
 
 
 def ruled_by_name(path, name):
     """Whether the rule that ignores this entry ends in its own name: `target/` does; `private/*` and
     `!target/`, which takes it back in, do not."""
-    rule = re.match(r".*?:\d+:(.*)\t", git(path, "check-ignore", "-v", "./" + name, check=False).stdout)   # file:line:rule
-    return bool(rule) and not rule[1].startswith("!") and os.path.basename(rule[1].rstrip("/")) == os.path.basename(name)
+    out = git(path, "check-ignore", "-v", "-z", "--stdin", check=False, stdin=f"./{name}\0")
+    fields = out.stdout.split("\0")            # the rule's file, its line, the rule, the path, and nothing after
+    return out.returncode == 0 and len(fields) == 5 and not fields[4] and not fields[2].startswith("!") \
+        and os.path.basename(fields[2].rstrip("/")) == os.path.basename(name)
 
 
 def rotator_record(folder, file, files):
@@ -147,25 +154,25 @@ def rotator_record(folder, file, files):
             record = json.load(f)
     except (OSError, ValueError, RecursionError):
         return False
-    return isinstance(record, dict) and set(record) == {"keep", "auditLog", "files", "hashType"} \
-        and isinstance(record.get("files"), list) and os.path.basename(str(record.get("auditLog"))) == file
+    shaped = lambda value, *keys: isinstance(value, dict) and set(value) == set(keys)
+    return shaped(record, "keep", "auditLog", "files", "hashType") and shaped(record["keep"], "days", "amount") \
+        and isinstance(record["files"], list) and all(shaped(f, "date", "name", "hash") for f in record["files"]) \
+        and isinstance(record["auditLog"], str) and os.path.basename(record["auditLog"]) == file
 
 
 def irreplaceable(path, name):
     """The first thing an ignored entry holds that no build or test run writes anew, or None."""
     full = os.path.join(path, name.rstrip("/"))
-    base, sure, unread = os.path.basename(full), REGENERABLE - AMBIGUOUS, []
-    if base in AMBIGUOUS and ruled_by_name(path, name.rstrip("/")):
+    sure, unread = REGENERABLE - AMBIGUOUS, []
+    if throwaway(full, sure) or (throwaway(full, AMBIGUOUS) and ruled_by_name(path, name.rstrip("/"))):
         return None
     if not os.path.isdir(full) or os.path.islink(full):
-        return None if throwaway(base, sure) else name
-    if base in sure:
-        return None
+        return name
     for folder, folders, files in os.walk(full, onerror=unread.append):
         folders[:] = [f for f in folders if f not in sure]
         links = [f for f in folders if os.path.islink(os.path.join(folder, f))]      # os.walk never enters them
         for file in files + links:
-            if not throwaway(file, sure) and not rotator_record(folder, file, files):
+            if not throwaway(os.path.join(folder, file), sure) and not rotator_record(folder, file, files):
                 return os.path.relpath(os.path.join(folder, file), path)
     return name if unread else None
 
@@ -350,14 +357,16 @@ def links_out(folders):
 
 def unfinished(path):
     """What `git status` leaves out of a clean answer: an edit it was told to overlook, a git operation under way."""
-    listed = git(path, "ls-files", "-v", "-z", check=False).stdout.split("\0")
-    hidden = [line[2:] for line in listed if line and (line[0] == "S" or line[0].islower())
+    listed = git(path, "ls-files", "-v", "-z", check=False)
+    where = git(path, "rev-parse", "--absolute-git-dir", check=False)
+    if listed.returncode != 0 or where.returncode != 0:
+        return "not clean as far as is known: its files could not be checked: " + (listed.stderr + where.stderr).strip()
+    hidden = [line[2:] for line in listed.stdout.split("\0") if line and (line[0] == "S" or line[0].islower())
               and os.path.lexists(os.path.join(path, line[2:]))]
     if hidden:
         return f"not clean: files git was told to overlook, maybe edited ({', '.join(hidden[:5])})"
-    where = git(path, "rev-parse", "--absolute-git-dir", check=False).stdout.strip()
     for name in ("rebase-merge", "rebase-apply", "sequencer", "MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "BISECT_LOG"):
-        if os.path.lexists(os.path.join(where, name)):
+        if os.path.lexists(os.path.join(where.stdout.strip(), name)):
             return f"in the middle of a git operation ({name})"
     return None
 

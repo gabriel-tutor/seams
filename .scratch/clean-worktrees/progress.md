@@ -17,6 +17,7 @@ Updated: 2027-01-02
 8. The lead's rulings on the open question (2027-01-02, session message): an ignored folder is throwaway when every file in it is by the rule for single files, never by the name `logs`; `test-results`, `playwright-report` and `coverage` are by name. A committed `.DS_Store` the Mac changed doesn't hold a worktree: exactly those files are put back before the removal, never forced. A folder left when git stops halfway is reported with its size, never deleted.
 9. Mine: the sweep's `list` and `remove` share that rule of clean, so there is one; a staged or an untracked `.DS_Store` still holds a worktree, since putting back as committed can't answer those; the put-back runs no git hook.
 10. The lead's rulings (2027-01-02, session message): a log rotator's own record beside its logs is throwaway, known by its name and its content, and any other JSON holds the folder. A build folder's name counts only where the ignore rule names it, since `private/*` beside a committed file makes git list `private/target/` by itself.
+11. After the security review (2027-01-02): every place that decides "throwaway" fails closed, each with a test: a rule that takes a folder back in, an incomplete or failed answer from `check-ignore`, `status`, `ls-files` or `rev-parse`, a folder git can't read, a plain file with a build folder's name, and a rotator's record with anything of its own in it.
 
 ## Auto-answered
 
