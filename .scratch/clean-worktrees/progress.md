@@ -1,0 +1,34 @@
+# Progress: whoever is done with a worktree removes it
+
+Status: active
+Stage: designed
+Next: Commit on branch clean-worktrees (from c782360), then code-review against main, the fixes, the record.
+Updated: 2027-01-02
+
+## Decisions
+
+1. Design given by the user's brief of 2027-01-02, relayed by the session's lead: a skill that has every agent done with a worktree delete it. Its points are under Auto-answered.
+2. Mine (build): `using-git-worktrees` is not edited. It is a byte-identical Superpowers copy, which this repository never edits (THIRD_PARTY_NOTICES.md, test_plugin.sh); the shared rules' Worktrees section, which holds over it, and routing.md's line that sends work to it carry "making one means owing its removal".
+3. Mine (build): the listing's bound goes from 2,750 to 2,870 characters for the new skill, as it did for distill; it stood at 2,729.
+4. Mine (build): `done` keeps a merged branch too, as the brief says the branch stays; the sweep (`remove`) still deletes one with `-d`.
+5. Mine (build): the processes named are only by id, never their command lines, which can hold secrets.
+
+## Auto-answered
+
+- What triggers the skill? An agent or session done with a worktree it made or was given (handed over, pushed, merged, failed and reported, or a comparison ended), or the user asking to clean up worktrees or the disk; the brief's recommended answer.
+- Does it ask before removing? No, in the same turn and also when unmerged: the branch keeps the commits and `git worktree add <path> <branch>` brings it back; a detached HEAD needs a ref that contains it, else it gets a branch first.
+- What is never removed? The main or current worktree; a locked one; uncommitted or untracked files; ignored files a build doesn't regenerate; a commit no ref contains; one in use; one other folders link into. Never `--force`; a refusal is reported, not worked around, and passed to no other agent: each of these would lose work or break another's.
+- A new script or the existing one? The existing one, with `done` and `unused`; `list` and `remove` keep their behaviour. Standard library, Python 3.9, macOS and Linux; without lsof or ps it refuses rather than guesses.
+- Plain copies of the repository? Reported with their size, never deleted, since git can't say what in them exists nowhere else; a comparison uses `git worktree add --detach`.
+- Where is it wired in? The shared rules, routing.md, finishing-a-development-branch (Option 2), parallel.md (a failed ticket) and the subagent-start brief (using-git-worktrees: decision 2).
+- Names of projects, people or incidents in the plugin, docs, tests or changelog? None: the repository is project-agnostic.
+- Where is it built, and which seam is tested? A worktree from main on branch clean-worktrees; the script's command line on real temporary repositories, and the texts' pins where the repository already keeps them.
+- Release? Version 5.8.0 and its changelog entry are in the commit; merging, pushing, tagging and installing are the user's.
+
+## Open questions
+
+- Should `logs/` and `test-results/` count as files a build regenerates? Today they hold a worktree back, in `list` as in `done`.
+
+## Facts
+
+- 2027-01-02: on a real repository with 45 worktrees `unused` took 19 s, and every one it kept was held by uncommitted, untracked or ignored files.

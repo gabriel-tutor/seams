@@ -51,7 +51,7 @@ Evidence belongs to a candidate: the commit it ran on, with a clean tree. Eviden
 
 ## Worktrees
 
-A worktree starts from local HEAD, so that every unpushed commit (the spec, earlier tickets) is in it: `git worktree add -b <branch> <path> HEAD`. A native tool (`EnterWorktree`, `claude --worktree`, the Agent tool's `isolation`) is used only when the settings set `worktree.baseRef` to `head`: by default, `fresh`, it branches from the remote's default branch and leaves those commits out (code.claude.com/docs/en/worktrees, "Choose the base branch"). This rule holds over `using-git-worktrees`' step 1a; its consent, directory, ignore check, setup and baseline stand. A parallel run makes each of its worktrees with git at its setup and starts its builders without `isolation` (`implement`'s `references/parallel.md`).
+A worktree starts from local HEAD, so that every unpushed commit (the spec, earlier tickets) is in it: `git worktree add -b <branch> <path> HEAD`. A native tool (`EnterWorktree`, `claude --worktree`, the Agent tool's `isolation`) is used only when the settings set `worktree.baseRef` to `head`: the default, `fresh`, branches from the remote and leaves those commits out (code.claude.com/docs/en/worktrees). This rule holds over `using-git-worktrees`' step 1a; its other steps stand. A parallel run makes its own with git, its builders without `isolation` (`implement`'s `references/parallel.md`). Done with one you made or were given, remove it in the same turn, merged or not (`seams:clean-worktrees`).
 
 ## Where docs go
 

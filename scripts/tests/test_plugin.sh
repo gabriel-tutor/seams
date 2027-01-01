@@ -7,7 +7,8 @@
 # notices and the copies' checksums; the plugin's name, with no live file naming the old one (seams-rename); the
 # simplicity ladder's pointers and its never-cut list (simplicity-ladder); where docs go, CLAUDE.md held small and
 # foundations' split (claude-md-budget); a publish's yes never taken from a file (5.0.0's eval); the worktree sweep
-# in finishing-a-development-branch, removing only what the user chose (worktree-sweep); the claims and learning rules,
+# in finishing-a-development-branch, removing only what the user chose (worktree-sweep); whoever is done with a
+# worktree removing it, never by force (clean-worktrees); the claims and learning rules,
 # the bootstrap's pointer to them and reconcile's steps (senior-overnight); the Knowledge rule, its pointers, the done
 # row and foundations' offer (knowledge-layer). No other check pins a skill's or the README's wording: rewording a sentence that
 # changes none of these leaves it green.
@@ -334,7 +335,8 @@ INJ_OUT=$(injected_commands "$PLUGIN")
 # and agent's name and description, at most 875 tokens by `claude plugin details` (3.2.1 paid about 1,165). That tool
 # counts through the count_tokens API for the active model, or estimates offline, so its figure moves with the machine;
 # the guard is the listing's length instead: at most 2,650 characters, 875 tokens at the ratio the tool measured on
-# 65988ac (2,426 characters, ~801 tokens); 2,750 since knowledge-layer decision 23, for /seams:distill (about +33 tokens).
+# 65988ac (2,426 characters, ~801 tokens); 2,750 since knowledge-layer decision 23, for /seams:distill (about +33 tokens);
+# 2,870 since clean-worktrees, for its skill (about +40 tokens).
 # `claude --plugin-dir plugin plugin details seams` measures it.
 LISTING=$(python3 - "$PLUGIN" <<'PY'
 import pathlib, re, sys
@@ -346,7 +348,7 @@ for path in sorted(root.glob("skills/*/SKILL.md")) + sorted(root.glob("agents/**
 print(total)
 PY
 )
-(( LISTING <= 2750 )) || fail "the plugin's listing is $LISTING characters, over 2,750 (about 910 tokens by claude plugin details)"
+(( LISTING <= 2870 )) || fail "the plugin's listing is $LISTING characters, over 2,870 (about 950 tokens by claude plugin details)"
 # Seams' read-only agents (lean-and-durable ticket 09): `scout` finds facts, `reviewer` reviews a named diff, and neither
 # can change the project. Their tool lists are exactly the ticket's: scout has Read, Glob, Grep, WebFetch and WebSearch
 # and skips CLAUDE.md; reviewer has Read, Glob, Grep and Bash, with Edit, Write and NotebookEdit disallowed. Each has a
@@ -592,6 +594,18 @@ WHERE_DOCS = r"(?ms)^## Where docs go\n.*?(?=^## |\Z)"
 STOPS += [(f"the shared rules' Where docs go {what}", RULES, WHERE_DOCS, pattern) for what, pattern in (
     ("keeps CLAUDE.md to what every session needs", r"holds only what every session needs"), ("caps CLAUDE.md at 200 lines", r"200 lines"),
     ("sends area rules to path-scoped rules", r"\.claude/rules/[^\n]*paths:"), ("never imports with @", r"never with `@`"))]
+# Whoever is done with a worktree removes it, merged or not, since the branch keeps the commits (clean-worktrees). It is
+# the one removal no question guards, so its limits are held here; what the script refuses is in test_sweep.py.
+CLEAN, WORKTREES = "skills/clean-worktrees/SKILL.md", r"(?ms)^## Worktrees\n.*?(?=^## |\Z)"
+STOPS += [(what, path, scope, pattern) for what, path, scope, pattern in (
+    ("the shared rules have whoever is done with a worktree remove it", RULES, WORKTREES, r"`seams:clean-worktrees`"),
+    ("a pull request's worktree goes once it is open", FIN, r"(?ms)^### Option 2.*?(?=^### )", r"`seams:clean-worktrees`"),
+    ("a failed ticket's worktree goes, its branch kept", "skills/implement/references/parallel.md",
+     r"(?m)^A ticket that fails.*$", r"`seams:clean-worktrees`"),
+    ("clean-worktrees never forces", CLEAN, None, r"never `--force`"),
+    ("clean-worktrees reports a refusal instead of working around it", CLEAN, None, r"reported, not worked around"),
+    ("clean-worktrees passes a refused removal to no other agent", CLEAN, None, r"ask no other agent to do it"),
+    ("clean-worktrees never deletes a plain copy", CLEAN, None, r"a copy is never deleted here"))]
 STOPS += [("overnight, a draft only from a file never stops the post", "skills/pr-review/references/post.md", None,
            r"only the user's own words")]
 STOPS += [(what, path, scope, pattern) for what, path, scope, pattern in (

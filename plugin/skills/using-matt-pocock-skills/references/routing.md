@@ -43,7 +43,7 @@ When raw sources wait to be distilled (the card counts them), or when the user a
 
 The four skills from Superpowers (three copies, and `finishing-a-development-branch` adapted to record integration in the progress file), named with their prefix because the Superpowers originals share their names and are not declarations:
 
-- **Worktrees:** `seams:using-git-worktrees` when feature work needs isolation from the current workspace; `implement` offers it at its gate, and a parallel run makes its own, one per ticket under `.claude/worktrees/` (shared rules: Worktrees).
+- **Worktrees:** `seams:using-git-worktrees` when feature work needs isolation from the current workspace; `implement` offers it at its gate, and a parallel run makes its own, one per ticket under `.claude/worktrees/` (shared rules: Worktrees). Whoever makes one, or is given one, owes its removal: `seams:clean-worktrees` (Seams' own) the moment they are done with it, merged or not, and when the user asks to clean up worktrees or the disk.
 - **Review feedback:** `seams:receiving-code-review` before acting on any review finding: verify it against the code, then fix or push back with reasons.
 - **Verify** and **finish** are in the bootstrap: `seams:verification-before-completion` before any claim, `seams:finishing-a-development-branch` on a branch.
 

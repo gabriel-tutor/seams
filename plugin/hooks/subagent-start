@@ -29,6 +29,8 @@ def brief() -> str:
             "the hooks hold the whole flow: a commit of code needs your own seams:grill (diagnosing-bugs for a bug), "
             "then seams:implement and tdd first, and you hand back only after code-review and then "
             "seams:verification-before-completion ran since your last change; carry its output in your handover. "
+            "When no one works in your worktree after you (a parallel run still integrates in it), remove it in the same turn "
+            "through seams:clean-worktrees: the branch keeps the commits. "
             f"The rules: {rules}, section Unattended mode.")
 
 

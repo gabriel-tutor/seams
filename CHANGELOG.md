@@ -1,5 +1,13 @@
 # Changelog
 
+## 5.8.0 — 2027-01-02
+
+Finished worktrees still piled up: the sweep takes only merged ones, and only on a question, so a pull request's, a failed ticket's and a comparison's stayed on disk for good:
+
+- **`/seams:clean-worktrees`.** A new skill: whoever is done with a worktree removes it in the same turn, without a question, merged or not. The branch stays and brings it back with one `git worktree add`. On a request to clean up, it removes every unused worktree of the repository and reports the rest with its reasons, and the plain copies of the repository with their sizes, which it never deletes.
+- **What is never removed.** `sweep_worktrees.py` gains `done` and `unused`. Beyond what the sweep refuses, `done` refuses a worktree at a commit no branch, tag or remote ref contains, one a process works in or names (or whose use can't be checked, without `lsof` or `ps`), and one whose files other folders link to, such as a shared `node_modules`. It never forces. A refusal now names the uncommitted files, and the script's git reads take no lock another agent's commit could need.
+- **Where agents meet it.** The shared rules' Worktrees section, the routing reference and the overnight builder's brief say it. `finishing-a-development-branch` no longer keeps a pull request's worktree once it is open, and a parallel run no longer keeps a failed ticket's once its branch holds everything.
+
 ## 5.7.0 — 2026-10-22
 
 Unattended nights now post their reviews and stay on the full flow after a restart, and a re-review holds a take-over to the domain's invariants:

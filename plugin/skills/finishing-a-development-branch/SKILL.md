@@ -131,7 +131,7 @@ tooling — its CLI if one is available, or the creation URL most forges
 print when you push — following the repo's PR template and conventions if
 present, and report the URL to your human partner.
 
-Keep the worktree — your human partner iterates on PR feedback there.
+Once it is open and nothing more is being done in the worktree, remove it through `seams:clean-worktrees`, without a question: the branch keeps the commits, and feedback gets a fresh worktree on it.
 
 ### Option 3: Keep As-Is
 
@@ -166,8 +166,8 @@ git branch -D <feature-branch>
 
 ## Step 6: Cleanup Workspace
 
-**Runs for Option 1 and confirmed discards.** Options 2 and 3 always
-preserve the worktree. Both callers have already changed directory to the
+**Runs for Option 1 and confirmed discards.** Option 2 removes its worktree
+as it says, and Option 3 preserves it. Both callers have already changed directory to the
 main repo root — worktree removal must run from outside the worktree —
 and use the `GIT_DIR`/`GIT_COMMON`/`WORKTREE_PATH` values captured in
 Step 2, from before that directory change.
@@ -210,7 +210,7 @@ place. If your platform provides a workspace-exit tool, use it.
 
 ## Step 7: Sweep Merged Worktrees
 
-**Runs after Option 1, after a parallel run's integrations, and whenever your human partner asks to sweep worktrees.** Finished worktrees otherwise stay on disk: a pull request's or a kept branch's after its work lands, or ones made by other tools beside the repository. From the main repo root:
+**Runs after Option 1, after a parallel run's integrations, and whenever your human partner asks to sweep worktrees.** Finished worktrees otherwise stay on disk: a kept branch's after its work lands, or ones made by other tools beside the repository. From the main repo root:
 
 ```bash
 python3 -B ${CLAUDE_SKILL_DIR}/scripts/sweep_worktrees.py list --base <base-branch>
@@ -229,7 +229,7 @@ It checks each path again, never forces, deletes a fully merged branch with `-d`
 | Option | Merge | Push | Keep Worktree | Cleanup Branch |
 |--------|-------|------|---------------|----------------|
 | 1. Merge locally | yes | - | - | yes |
-| 2. Create PR | - | yes | yes | - |
+| 2. Create PR | - | yes | - (once it is open) | - |
 | 3. Keep as-is | - | - | yes | - |
 | Discard (explicit request only) | - | - | - | yes (force) |
 
@@ -243,8 +243,8 @@ After Option 1, and whenever asked: Step 7 sweeps the repository's other merged,
 | "They obviously want it merged" | Integration is your human partner's decision. Present the menu and wait. |
 | "They seem done with this feature — I'll offer to discard it" | The menu is complete as written. Discard happens only when your human partner asks for it in so many words. |
 | "'Yeah, get rid of it' counts as confirmation" | Only the typed word `discard` authorizes deletion. |
-| "The PR is up, so the worktree is clutter now" | PR feedback gets fixed in that worktree. It stays until the work lands. |
-| "This other worktree looks stale — I'll clean it too" | Step 6 cleans up only this branch's worktree, and only under `.worktrees/` or `worktrees/`. Any other goes through Step 7's sweep: offered only when merged and clean, removed only on your human partner's choice. |
+| "PR feedback may come, so the worktree stays" | The branch keeps the commits, and `git worktree add <path> <branch>` brings them back. Remove it now. |
+| "This other worktree looks stale — I'll clean it too" | Step 6 cleans up only this branch's worktree, and only under `.worktrees/` or `worktrees/`. Any other goes through Step 7's sweep: offered only when merged and clean, removed only on your human partner's choice. Unmerged, it is its own user's to remove (`seams:clean-worktrees`). |
 | "Removal refused — `--force` is just finishing the cleanup" | The refusal means files exist only in that worktree. `--force` destroys them permanently. Show your human partner and ask. |
 | "The merged-result failure is probably flaky" | A failing merged result stops everything. Branch and worktree stay put while you investigate. |
 | "The base branch is obviously main" | Confirm the fork point or ask. Merging into the wrong base is expensive to undo. |

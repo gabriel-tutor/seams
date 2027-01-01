@@ -106,7 +106,7 @@ class SwitchedOnByTheEnvironment(unittest.TestCase):
         brief = context(run_hook("subagent-start", builder, True))
         self.assertTrue(brief.startswith("## Unattended mode is on"))
         for words in ("If you were started to build or fix a ticket", "the skill your instructions name", "Skill tool",
-                      "verification-before-completion", "Auto-answered", "Never merge"):
+                      "verification-before-completion", "Auto-answered", "Never merge", "seams:clean-worktrees"):
             with self.subTest(words=words):
                 self.assertIn(words, brief)
         scout = dict(builder, agent_type="seams:scout")

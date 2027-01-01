@@ -1,11 +1,12 @@
 """The worktree sweep (worktree-sweep decisions 1, 2 and 4), through sweep_worktrees.py's command line, against
 temporary repositories: `list` offers only worktrees that are clean and whose work is in the base branch (or whose
 pull request is merged, for a squash merge), never the main worktree or a locked one; `remove` takes only paths that
-still qualify, without force, and deletes a fully merged branch with -d."""
+still qualify, without force, and deletes a fully merged branch with -d. And `done` and `unused` (DoneTest)."""
 from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -22,7 +23,7 @@ def git(cwd, *args):
                           env={**os.environ, **GIT_ENV}).stdout.strip()
 
 
-class SweepTest(unittest.TestCase):
+class Repository(unittest.TestCase):
 
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp()).resolve()
@@ -47,8 +48,9 @@ class SweepTest(unittest.TestCase):
             git(self.main, "merge", "-q", "--no-edit", name)
         return path
 
-    def sweep(self, *args, gh=None, cwd=None):
-        env = {**os.environ, **GIT_ENV, "PATH": f"{self.bin}{os.pathsep}{os.environ['PATH']}"}
+    def sweep(self, *args, gh=None, cwd=None, tools=None):   # tools: a directory to be the whole PATH
+        env = {**os.environ, **GIT_ENV, "TMPDIR": str(self.tmp),
+               "PATH": str(tools or f"{self.bin}{os.pathsep}{os.environ['PATH']}")}
         if gh is not None:                     # a stand-in for the gh CLI: prints what a merged-PR query returns
             (self.bin / "gh").write_text(f"#!/bin/sh\necho '{gh}'\n")
             (self.bin / "gh").chmod(0o755)
@@ -58,6 +60,9 @@ class SweepTest(unittest.TestCase):
         out = subprocess.run([sys.executable, "-B", str(SWEEP), *args, "--repo", str(self.main), "--base", "main"],
                              capture_output=True, text=True, env=env, cwd=cwd)
         return out
+
+
+class SweepTest(Repository):
 
     def listed(self, **kw):
         out = self.sweep("list", **kw)
@@ -143,6 +148,199 @@ class SweepTest(unittest.TestCase):
         out = self.sweep("remove", str(self.main))
         self.assertTrue((self.main / "a.txt").exists())
         self.assertIn(str(self.main), json.loads(out.stdout)["refused"])
+
+
+class DoneTest(Repository):
+    """`done` (clean-worktrees): the worktree of whoever is done with it goes, merged or not, and its branch stays;
+    `unused` shows, for the whole repository, what `done` would take and what holds the rest."""
+
+    def done(self, *paths, **kw):
+        out = self.sweep("done", *map(str, paths), **kw)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        return json.loads(out.stdout)
+
+    def refused(self, path, *words, **kw):
+        out = self.done(path, **kw)
+        self.assertEqual(out["removed"], [])
+        self.assertTrue(Path(path).exists())
+        for word in words:
+            self.assertIn(word, out["refused"][str(path)])
+
+    def unused(self, *folders):
+        out = self.sweep("unused", *map(str, folders))
+        self.assertEqual(out.returncode, 0, out.stderr)
+        return json.loads(out.stdout)
+
+    def process(self, *args, cwd=None):
+        proc = subprocess.Popen([sys.executable, "-c", "import time; print(1, flush=True); time.sleep(60)", *args],
+                                cwd=cwd or self.tmp, stdout=subprocess.PIPE)
+        self.addCleanup(proc.stdout.close)
+        self.addCleanup(proc.wait)
+        self.addCleanup(proc.kill)
+        proc.stdout.readline()                                 # it runs, its working directory set
+        return proc
+
+    def copy(self, name):
+        """A plain copy of the repository's files, which git doesn't know."""
+        for file in ("b.txt", "c.txt"):
+            if not (self.main / file).exists():
+                (self.main / file).write_text("x\n")
+                git(self.main, "add", file)
+                git(self.main, "commit", "-qm", file)
+        copy = self.tmp / name
+        copy.mkdir(parents=True)
+        for file in ("a.txt", "b.txt", "c.txt"):
+            (copy / file).write_text("x\n")
+        return copy
+
+    def ignore(self, *names):
+        (self.main / ".git" / "info" / "exclude").write_text("\n".join(names) + "\n")
+
+    def test_a_clean_unmerged_worktree_goes_and_its_branch_brings_it_back(self):
+        path = self.worktree("open")
+        head = git(path, "rev-parse", "HEAD")
+        self.assertEqual(self.done(path), {"removed": [{"path": str(path), "branch": "open", "commit": head}],
+                                           "refused": {}})
+        self.assertFalse(path.exists())
+        self.assertEqual(git(self.main, "rev-parse", "open"), head)
+        git(self.main, "worktree", "add", "-q", str(path), "open")
+        self.assertEqual((path / "open.txt").read_text(), "open\n")
+
+    def test_a_merged_worktree_goes_and_its_branch_stays_too(self):
+        path = self.worktree("landed", merge=True)
+        self.done(path)
+        self.assertFalse(path.exists())
+        self.assertIn("landed", git(self.main, "branch", "--list", "landed"))
+
+    def test_a_path_with_spaces(self):
+        path = self.tmp / "my work tree"
+        git(self.main, "worktree", "add", "-q", "-b", "spaced", str(path), "main")
+        proc = self.process(cwd=path)
+        self.refused(path, "in use", str(proc.pid))
+        proc.kill()
+        proc.wait()
+        self.assertEqual(self.done(path)["refused"], {})
+        self.assertFalse(path.exists())
+
+    def test_the_main_and_the_current_worktree_stay(self):
+        self.refused(self.main, "main or current")
+        here = self.worktree("here")
+        self.refused(here, "main or current", cwd=here)
+
+    def test_a_locked_worktree_stays(self):
+        path = self.worktree("locked")
+        git(self.main, "worktree", "lock", str(path))
+        self.refused(path, "locked")
+
+    def test_uncommitted_and_untracked_files_stay_and_are_named(self):
+        changed, added = self.worktree("changed"), self.worktree("added")
+        (changed / "changed.txt").write_text("more\n")
+        (added / "notes.md").write_text("x\n")
+        self.refused(changed, "not clean", "changed.txt")
+        self.refused(added, "not clean", "notes.md")
+
+    def test_ignored_files_a_build_does_not_regenerate_stay(self):
+        self.ignore(".env", "*.sqlite", "node_modules/")
+        secret, database, deps = self.worktree("secret"), self.worktree("database"), self.worktree("deps")
+        (secret / ".env").write_text("TOKEN=x\n")
+        (database / "local.sqlite").write_text("x\n")
+        (deps / "node_modules").mkdir()
+        (deps / "node_modules" / "x.js").write_text("x\n")
+        self.refused(secret, ".env")
+        self.refused(database, "local.sqlite")
+        self.assertEqual(self.done(deps)["refused"], {})
+
+    def test_a_commit_on_no_ref_stays_until_it_has_a_branch(self):
+        path = self.worktree("loose")
+        git(path, "checkout", "-q", "--detach")
+        (path / "b.txt").write_text("b\n")
+        git(path, "add", "b.txt")
+        git(path, "commit", "-qm", "on no branch")
+        head = git(path, "rev-parse", "HEAD")
+        self.refused(path, head, "no branch, tag or remote")
+        git(self.main, "branch", "named", head)
+        self.assertEqual(self.done(path)["refused"], {})
+        self.assertEqual(git(self.main, "rev-parse", "named"), head)
+
+    def test_a_detached_worktree_on_a_commit_some_ref_keeps_goes(self):
+        for name, keep in (("compared", None), ("tagged", ("tag", "kept")),
+                           ("fetched", ("update-ref", "refs/remotes/origin/kept", "HEAD"))):
+            with self.subTest(name=name):
+                path = self.tmp / name
+                git(self.main, "worktree", "add", "-q", "--detach", str(path), "main")
+                if keep:
+                    (path / f"{name}.txt").write_text("x\n")
+                    git(path, "add", f"{name}.txt")
+                    git(path, "commit", "-qm", name)
+                    git(path, *keep)
+                self.assertEqual(self.done(path)["refused"], {})
+
+    def test_a_process_working_in_it_or_naming_it_holds_it(self):
+        inside, named = self.worktree("inside"), self.worktree("named")
+        (inside / "sub").mkdir()
+        self.refused(inside, "in use", str(self.process(cwd=inside / "sub").pid))
+        self.refused(named, "in use", str(self.process("--root", str(named)).pid))
+
+    def test_a_process_in_a_neighbour_with_a_longer_name_does_not(self):
+        path, neighbour = self.worktree("tree"), self.worktree("tree-2")
+        self.process(str(neighbour), cwd=neighbour)
+        self.assertEqual(self.done(path)["refused"], {})
+
+    def test_without_lsof_or_ps_use_cannot_be_checked_so_it_stays(self):
+        path = self.worktree("unknown")
+        for missing in ("lsof", "ps"):
+            with self.subTest(missing=missing):
+                tools = self.tmp / f"without-{missing}"
+                tools.mkdir()
+                for tool in {"git", "lsof", "ps"} - {missing}:
+                    (tools / tool).symlink_to(shutil.which(tool))
+                self.refused(path, "could not be checked", missing, tools=tools)
+
+    def test_one_whose_files_other_folders_link_to_stays(self):
+        holder, user = self.worktree("holder"), self.worktree("user")
+        self.ignore("node_modules")
+        (holder / "node_modules").mkdir()
+        (holder / "node_modules" / "x.js").write_text("x\n")
+        (user / "packages").mkdir()
+        link = user / "packages" / "node_modules"
+        link.symlink_to(holder / "node_modules")
+        self.refused(holder, "link", str(link))
+        link.unlink()
+        self.assertEqual(self.done(holder)["refused"], {})
+
+    def test_a_link_through_another_link_and_one_from_a_plain_copy_hold_it_too(self):
+        holder, middle, last = self.worktree("holder"), self.worktree("middle"), self.worktree("last")
+        self.ignore("node_modules")
+        (holder / "node_modules").mkdir()
+        (middle / "node_modules").symlink_to(holder / "node_modules")
+        (last / "node_modules").symlink_to(middle / "node_modules")
+        self.refused(middle, str(last / "node_modules"))
+        self.assertEqual(self.done(last, middle)["refused"], {})   # their own links lead out: none leads in any more
+        copy = self.copy("copy")
+        (copy / "node_modules").symlink_to(holder / "node_modules")
+        self.refused(holder, str(copy / "node_modules"))
+
+    def test_unused_lists_what_done_would_take_and_what_holds_the_rest_and_removes_nothing(self):
+        free, dirty = self.worktree("free"), self.worktree("dirty")
+        (dirty / "notes.md").write_text("x\n")
+        out = self.unused()
+        self.assertEqual([(u["path"], u["branch"]) for u in out["unused"]], [(str(free), "free")])
+        self.assertGreater(out["unused"][0]["size_kb"], 0)
+        self.assertEqual([k["path"] for k in out["kept"]], [str(dirty)])
+        self.assertIn("notes.md", out["kept"][0]["why"])
+        self.assertTrue(free.exists())
+
+    def test_plain_copies_are_reported_with_their_size_and_never_removed(self):
+        beside, deeper = self.copy("unpacked"), self.copy("deep/er/unpacked")
+        other = self.tmp / "other"
+        other.mkdir()
+        (other / "a.txt").write_text("another project\n")
+        self.worktree("tree")
+        out = self.unused()
+        self.assertEqual([c["path"] for c in out["copies"]], [str(beside)])
+        self.assertGreater(out["copies"][0]["size_kb"], 0)
+        self.assertEqual({c["path"] for c in self.unused(deeper.parent)["copies"]}, {str(beside), str(deeper)})
+        self.refused(beside, "not a worktree")
 
 
 if __name__ == "__main__":
