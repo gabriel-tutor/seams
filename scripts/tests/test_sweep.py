@@ -288,6 +288,49 @@ class DoneTest(Repository):
         (built / "build" / "app.js").write_text("x\n")
         self.assertEqual(self.done(built)["refused"], {})
 
+    def test_a_build_s_folder_name_counts_only_where_an_ignore_rule_names_it(self):
+        for folder in ("private", "packages"):
+            (self.main / folder).mkdir()
+            (self.main / folder / ".gitkeep").write_text("")
+            git(self.main, "add", f"{folder}/.gitkeep")
+        git(self.main, "commit", "-qm", "keep the folders")
+        self.ignore("private/*", "dist")
+        swept, built = self.worktree("swept"), self.worktree("built")
+        (swept / "private" / "target").mkdir()                 # git lists private/target/ itself, for the rule private/*
+        (swept / "private" / "target" / "notes.md").write_text("only here\n")
+        (built / "packages" / "dist").mkdir()
+        (built / "packages" / "dist" / "app.js").write_text("x\n")
+        self.refused(swept, "not clean", "private/target/notes.md")
+        self.assertEqual(self.done(built)["refused"], {})
+
+    def rotated(self, name, text, log=True):
+        """A worktree whose ignored logs/ holds a log and what a log rotator names its record."""
+        path = self.worktree(name)
+        record = path / "logs" / f".{'0a' * 20}-audit.json"
+        record.parent.mkdir()
+        record.write_text(text)
+        if log:
+            (path / "logs" / "app-2026-01-01.log").write_text("x\n")
+        return path
+
+    def test_a_log_rotator_s_own_record_beside_its_logs_is_throwaway_and_no_other_json_is(self):
+        self.ignore("logs/")
+        # As file-stream-rotator 0.6.1 writes it: JSON.stringify(audit, null, 4).
+        record = json.dumps({"keep": {"days": True, "amount": 30},
+                             "auditLog": f"/srv/app/logs/.{'0a' * 20}-audit.json",
+                             "files": [{"date": 1767225600000, "name": "/srv/app/logs/app-2026-01-01.log", "hash": "ab"}],
+                             "hashType": "sha256"}, indent=4)
+        self.assertEqual(self.done(self.rotated("rotated", record))["refused"], {})
+        for name, text, log in (("alone", record, False), ("findings", '{"findings": ["only here"]}', True),
+                                ("listed", '["auditLog", "files"]', True), ("broken", record[:-1], True),
+                                ("elsewhere", record.replace("-audit.json", "-other.json"), True),
+                                ("more", record.replace('"keep"', '"notes": "only here", "keep"'), True)):
+            with self.subTest(name=name):
+                self.refused(self.rotated(name, text, log), "not clean", "-audit.json")
+        renamed = self.rotated("renamed", record)
+        (renamed / "logs" / f".{'0a' * 20}-audit.json").rename(renamed / "logs" / "security-audit.json")
+        self.refused(renamed, "not clean", "security-audit.json")
+
     def finder(self, name):
         """A worktree with two committed .DS_Store files, one in a folder git would read as a pattern."""
         path = self.worktree(name)

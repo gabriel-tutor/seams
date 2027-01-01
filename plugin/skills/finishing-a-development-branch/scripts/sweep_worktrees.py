@@ -9,7 +9,12 @@
 
 `list` and `remove` are the sweep of merged work. A candidate is clean and merged. Clean: `git status` succeeds and shows nothing uncommitted or untracked, and any
 ignored file is throwaway, since `git worktree remove` deletes ignored files: one a build or a test run writes anew
-(node_modules/, caches, build output, test-results/, *.log), or a folder of any name that holds only such files. A
+(node_modules/, caches, build output, test-results/, *.log), or a folder of any name that holds only such files. A name
+a person gives a folder too (build, dist, target, coverage, test-results) counts only where the ignore rule names it; any
+other way in, the files inside are looked at. Beside *.log files in an ignored folder a log rotator's own record counts
+as well: .<40 hex digits>-audit.json, as winston-daily-rotate-file 5.0.0 names it (daily-rotate-file.js, `audit_file`)
+and file-stream-rotator 0.6.1 writes it (FileStreamRotator.js, `writeAuditLog`): a JSON object of `keep`, `auditLog` (its
+own path), `files` (a list) and `hashType`, and nothing else. A
 committed .DS_Store that the Mac changed or deleted doesn't count as a change: git would still refuse, so just before
 the removal exactly those files are put back as committed (`git checkout -- <them>`), never forced. A staged or
 untracked one does count. Merged: its HEAD is a commit of the base branch, local or on origin, and work was committed in it
@@ -53,7 +58,7 @@ sys.dont_write_bytecode = True
 REGENERABLE = {"node_modules", ".venv", "venv", "__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache", ".tox",
                "dist", "build", ".next", ".nuxt", ".turbo", ".parcel-cache", ".cache", "coverage", "target", ".gradle",
                ".expo", ".DS_Store", "test-results", "playwright-report"}
-# Names a person gives a folder too: they say "a build's" of an ignored entry itself, not deep inside another one.
+# Names a person gives a folder too: they count only where the ignore rule names them (ruled_by_name).
 AMBIGUOUS = {"dist", "build", "coverage", "target", "test-results", "playwright-report"}
 
 
@@ -122,23 +127,44 @@ def by_the_mac(code, name):
     return code in (" M", " D") and os.path.basename(name) == ".DS_Store"
 
 
-def throwaway(name, names=REGENERABLE):
+def throwaway(name, names):
     return name in names or name.endswith((".pyc", ".log"))
+
+
+def ruled_by_name(path, name):
+    """Whether the rule that ignores this entry ends in its own name: `target/` does, `private/*` does not."""
+    rule = re.match(r".*?:\d+:(.*)\t", git(path, "check-ignore", "-v", "./" + name, check=False).stdout)   # file:line:rule
+    return bool(rule) and os.path.basename(rule[1].rstrip("/")) == os.path.basename(name)
+
+
+def rotator_record(folder, file, files):
+    """Whether the file is a log rotator's own record of the logs beside it (see the top of this file)."""
+    if not re.fullmatch(r"\.[0-9a-f]{40}-audit\.json", file) or not any(f.endswith(".log") for f in files):
+        return False
+    try:
+        with open(os.path.join(folder, file), encoding="utf-8") as f:
+            record = json.load(f)
+    except (OSError, ValueError):
+        return False
+    return isinstance(record, dict) and set(record) <= {"keep", "auditLog", "files", "hashType"} \
+        and isinstance(record.get("files"), list) and os.path.basename(str(record.get("auditLog"))) == file
 
 
 def irreplaceable(path, name):
     """The first thing an ignored entry holds that no build or test run writes anew, or None."""
     full = os.path.join(path, name.rstrip("/"))
-    if not os.path.isdir(full) or os.path.islink(full):
-        return None if throwaway(os.path.basename(full)) else name
-    if os.path.basename(full) in REGENERABLE:
+    base, sure, unread = os.path.basename(full), REGENERABLE - AMBIGUOUS, []
+    if base in AMBIGUOUS and ruled_by_name(path, name.rstrip("/")):
         return None
-    unread, sure = [], REGENERABLE - AMBIGUOUS
+    if not os.path.isdir(full) or os.path.islink(full):
+        return None if throwaway(base, sure) else name
+    if base in sure:
+        return None
     for folder, folders, files in os.walk(full, onerror=unread.append):
         folders[:] = [f for f in folders if f not in sure]
         links = [f for f in folders if os.path.islink(os.path.join(folder, f))]      # os.walk never enters them
         for file in files + links:
-            if not throwaway(file, sure):
+            if not throwaway(file, sure) and not rotator_record(folder, file, files):
                 return os.path.relpath(os.path.join(folder, file), path)
     return name if unread else None
 
