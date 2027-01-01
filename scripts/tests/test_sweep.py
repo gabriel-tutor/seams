@@ -144,12 +144,12 @@ class SweepTest(Repository):
         self.assertEqual(json.loads(out.stdout)["removed"], [])
         self.assertIn("not clean", json.loads(out.stdout)["refused"][str(path)])
 
-    def test_remove_still_reports_when_the_repository_was_named_by_the_worktree_it_removed(self):
-        path, other = self.worktree("done", merge=True), self.worktree("other")
+    def test_remove_goes_on_when_the_repository_was_named_by_the_worktree_it_removed(self):
+        path, other = self.worktree("done", merge=True), self.worktree("other", merge=True)
         out = subprocess.run([sys.executable, "-B", str(SWEEP), "remove", str(path), str(other), "--repo", str(path),
                               "--base", "main"], capture_output=True, text=True, env={**os.environ, **GIT_ENV})
-        self.assertEqual(json.loads(out.stdout)["removed"], [str(path)])
-        self.assertIn(str(other), json.loads(out.stdout)["refused"])
+        self.assertEqual(json.loads(out.stdout), {"removed": [str(path), str(other)], "refused": {}})
+        self.assertEqual(git(self.main, "branch", "--list", "done", "other"), "")
 
     def test_remove_never_touches_the_main_worktree(self):
         out = self.sweep("remove", str(self.main))

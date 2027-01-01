@@ -236,7 +236,8 @@ def links_out(folders):
     roots, found = {os.path.realpath(f) for f in folders}, []
 
     def home(path):
-        return max((r for r in roots if inside(path, r)), key=len, default=None)
+        # Of two named alike but for their case, the one named exactly.
+        return max((r for r in roots if inside(path, r)), key=lambda r: (len(r), path.startswith(r)), default=None)
 
     for root in roots:
         todo = [(root, True)]                  # a folder, and whether to read below its own entries
@@ -308,6 +309,7 @@ def main():
     repo = git(args.repo, "rev-parse", "--show-toplevel").stdout.strip()
     base = args.base or default_base(repo)
     entries = worktrees(repo)
+    repo = entries[0]["worktree"]              # the main one: never a worktree being removed
     here = git(os.getcwd(), "rev-parse", "--show-toplevel", check=False).stdout.strip()
     protected = {os.path.realpath(entries[0]["worktree"])} | ({os.path.realpath(here)} if here else set())
     if args.action == "list":
@@ -320,7 +322,6 @@ def main():
         print(json.dumps({"base": base, "candidates": candidates}, indent=1))
         return
     if args.action in ("done", "unused"):
-        repo = entries[0]["worktree"]          # never the one being removed
         plain = copies(repo, entries, args.paths if args.action == "unused" else ())
         links = links_out([e["worktree"] for e in entries] + plain)
     if args.action == "unused":
@@ -337,7 +338,7 @@ def main():
         return
     removed, refused = [], {}
     for path in dict.fromkeys(args.paths):
-        by_path = {os.path.realpath(e["worktree"]): e for e in worktrees(entries[0]["worktree"])}   # as it is now: HEAD moves
+        by_path = {os.path.realpath(e["worktree"]): e for e in worktrees(repo)}      # as it is now: HEAD may have moved
         entry = by_path.get(os.path.realpath(path))
         if entry is None:
             refused[path] = "not a worktree of this repository"
@@ -351,7 +352,7 @@ def main():
             continue
         out = git(repo, "worktree", "remove", entry["worktree"], check=False)
         if out.returncode != 0:
-            still = entry["worktree"] in (e["worktree"] for e in worktrees(entries[0]["worktree"]))
+            still = entry["worktree"] in (e["worktree"] for e in worktrees(repo))
             refused[path] = ("" if still else "partly removed, git lists it no more and some files are left: ") + out.stderr.strip()
             continue
         if args.action == "done":
