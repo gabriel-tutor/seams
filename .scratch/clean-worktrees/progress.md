@@ -1,8 +1,8 @@
 # Progress: whoever is done with a worktree removes it
 
-Status: active
-Stage: designed
-Next: Commit on branch clean-worktrees (from c782360), then code-review against main, the fixes, the record.
+Status: done
+Stage: built
+Next: The user's: integrate branch clean-worktrees (from c782360) into main, then release 5.8.0. Rollback: revert the branch's commits.
 Updated: 2027-01-02
 
 ## Decisions
@@ -12,6 +12,8 @@ Updated: 2027-01-02
 3. Mine (build): the listing's bound goes from 2,750 to 2,870 characters for the new skill, as it did for distill; it stood at 2,729.
 4. Mine (build): `done` keeps a merged branch too, as the brief says the branch stays; the sweep (`remove`) still deletes one with `-d`.
 5. Mine (build): the processes named are only by id, never their command lines, which can hold secrets.
+6. Review fixes (standards, spec, correctness and data loss): a link from the main checkout into a worktree inside it, and one under a package scope, hold the worktree; so do a relative path on a command line, an edit git was told to overlook and an operation under way; HEAD is read again before each removal; a removal git could not finish says so; each removal is said as it happens; copied checkouts and clones count as copies; finishing and clean-worktrees name each other, and a host's or a kept worktree stays.
+7. Left from the review, with the reason: `*.log` still counts as a build's own, as in the sweep, and the skill says to copy a needed one out first; a commit made on a detached HEAD that was then left for a branch is not looked for, since a failed integration leaves one each time; another user's processes are as visible as lsof makes them; the script's shape (one main for four actions) is as it was.
 
 ## Auto-answered
 

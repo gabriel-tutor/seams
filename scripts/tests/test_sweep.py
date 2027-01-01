@@ -279,7 +279,12 @@ class DoneTest(Repository):
         inside, named = self.worktree("inside"), self.worktree("named")
         (inside / "sub").mkdir()
         self.refused(inside, "in use", str(self.process(cwd=inside / "sub").pid))
-        self.refused(named, "in use", str(self.process("--root", str(named)).pid))
+        proc = self.process(f"file://{named}/page.html")
+        self.refused(named, "in use", str(proc.pid))
+        proc.kill()
+        proc.wait()
+        if str(named).startswith("/private/"):              # macOS: /var and /tmp are links into /private
+            self.refused(named, "in use", str(self.process(str(named)[len("/private"):]).pid))
 
     def test_a_process_in_a_neighbour_with_a_longer_name_does_not(self):
         path, neighbour = self.worktree("tree"), self.worktree("tree-2")
@@ -320,6 +325,54 @@ class DoneTest(Repository):
         (copy / "node_modules").symlink_to(holder / "node_modules")
         self.refused(holder, str(copy / "node_modules"))
 
+    def test_a_link_from_the_main_checkout_into_a_worktree_inside_it_holds_it(self):
+        self.ignore("node_modules", ".worktrees/")
+        path = self.main / ".worktrees" / "nested"
+        git(self.main, "worktree", "add", "-q", "-b", "nested", str(path), "main")
+        (path / "node_modules").mkdir()
+        (self.main / "node_modules").symlink_to(path / "node_modules")
+        self.refused(path, "link", str(self.main / "node_modules"))
+
+    def test_a_linked_package_holds_it_under_a_scope_too(self):
+        package, user = self.worktree("package"), self.worktree("user")
+        self.ignore("node_modules")
+        (user / "node_modules" / "@scope").mkdir(parents=True)
+        (user / "node_modules" / "@scope" / "package").symlink_to(package)
+        self.refused(package, "@scope")
+
+    def test_a_process_naming_it_by_a_relative_path_holds_it(self):
+        (self.tmp / "trees").mkdir()
+        path = self.worktree("trees/near", commit=False)
+        self.refused(path, "in use", str(self.process("trees/near/server.js").pid))
+        other = self.worktree("trees/far", commit=False)
+        self.assertEqual(self.done(other)["refused"], {})
+
+    def test_an_edit_git_was_told_to_overlook_stays(self):
+        path = self.worktree("overlooked")
+        git(path, "update-index", "--skip-worktree", "a.txt")
+        (path / "a.txt").write_text("local settings\n")
+        self.refused(path, "not clean", "a.txt")
+
+    def test_one_in_the_middle_of_a_git_operation_stays(self):
+        path = self.worktree("midway")
+        git(path, "bisect", "start")
+        self.refused(path, "BISECT_LOG")
+
+    def test_a_removal_git_could_not_finish_is_reported_as_such(self):
+        path = self.worktree("stuck")
+        self.ignore("build/")
+        sealed = path / "build" / "sealed"
+        sealed.mkdir(parents=True)
+        (sealed / "x").write_text("x\n")
+        sealed.chmod(0o555)
+        self.addCleanup(lambda: sealed.exists() and sealed.chmod(0o755))
+        self.refused(path, "partly removed")
+
+    def test_a_path_given_twice_is_reported_once(self):
+        path = self.worktree("twice")
+        out = self.done(path, path)
+        self.assertEqual((len(out["removed"]), out["refused"]), (1, {}))
+
     def test_unused_lists_what_done_would_take_and_what_holds_the_rest_and_removes_nothing(self):
         free, dirty = self.worktree("free"), self.worktree("dirty")
         (dirty / "notes.md").write_text("x\n")
@@ -341,6 +394,12 @@ class DoneTest(Repository):
         self.assertGreater(out["copies"][0]["size_kb"], 0)
         self.assertEqual({c["path"] for c in self.unused(deeper.parent)["copies"]}, {str(beside), str(deeper)})
         self.refused(beside, "not a worktree")
+
+    def test_a_copied_checkout_is_reported_too(self):
+        self.copy("unpacked")
+        whole = self.tmp / "whole"
+        shutil.copytree(self.main, whole)
+        self.assertIn(str(whole), [c["path"] for c in self.unused()["copies"]])
 
 
 if __name__ == "__main__":

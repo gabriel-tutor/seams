@@ -17,14 +17,18 @@ not fully merged); it prunes nothing else.
 
 `done` (seams:clean-worktrees) removes a worktree whose user is finished with it, merged or not, and leaves its branch,
 which holds the commits. It refuses, with the reason: the main or current worktree, a locked one, one not clean (as
-above), one at a commit no branch, tag or remote ref contains, one in use (a process works in it or names it on its
-command line, this script's own callers apart; without lsof or ps use can't be checked, so it refuses), and one that a
-link in another folder leads into, such as a shared node_modules. The folders searched for links are the repository's
-other worktrees and its plain copies, a build's own folders (node_modules) one level deep. An agent that works in a
-worktree by absolute paths runs no process there between its commands, so it can't be seen: whoever calls `done`
-knows the worktree is theirs. `unused` removes nothing: it shows what `done` would take and what holds the rest, and
-the plain copies, folders without a .git that hold most of the repository's top-level files, found beside the
-worktrees, in the temp directory and in each DIR. This script never deletes a copy.
+above, and no edit git was told to overlook), one in the middle of a rebase, a merge or the like, one at a commit no
+branch, tag or remote ref contains, one in use (a process works in it or names it on its command line, this script's own
+callers apart; without lsof or ps use can't be checked, so it refuses), and one that a link in another folder leads
+into, such as a shared node_modules. The folders searched for links are the repository's other worktrees and its
+copies, a build's own folders (node_modules) for their packages only. What it can't see: an agent that works in a
+worktree by absolute paths, which runs no process there between its commands; another user's processes, where lsof
+hides them; a commit made on a detached HEAD that was then left for a branch. Whoever calls `done` knows the worktree
+is theirs. Each removal is also said on stderr as it happens, so a run cut short still told what went.
+
+`unused` removes nothing: it shows what `done` would take and what holds the rest, and the copies: folders git doesn't
+list as worktrees that hold at least three quarters of the repository's top-level names, found beside the worktrees,
+in the temp directory and in each DIR. This script never deletes a copy.
 
 Exit 0 with the JSON; exit 1 when the repository can't be read.
 Standard library only; it writes no bytecode.
@@ -47,7 +51,8 @@ REGENERABLE = {"node_modules", ".venv", "venv", "__pycache__", ".pytest_cache", 
 
 
 def git(repo, *args, check=True):
-    out = subprocess.run(["git", "--no-optional-locks", "-C", str(repo), *args], capture_output=True, text=True)
+    out = subprocess.run(["git", "--no-optional-locks", "-C", str(repo), *args], capture_output=True,
+                         encoding="utf-8", errors="surrogateescape")
     if check and out.returncode != 0:
         print(f"git {' '.join(args)}: {out.stderr.strip()}", file=sys.stderr)
         raise SystemExit(1)
@@ -102,7 +107,7 @@ def unclean(path):
         return f"not clean: uncommitted or untracked files ({', '.join(work[:5])})"
     kept = []
     for line in out.stdout.splitlines():
-        name = line[3:].rstrip("/").split("/")[-1]
+        name = line[3:].strip('"').rstrip("/").split("/")[-1]      # git quotes a path with a space
         if name not in REGENERABLE and not name.endswith((".pyc", ".log")):
             kept.append(line[3:])
     return f"not clean: ignored files would be deleted ({', '.join(kept[:5])})" if kept else None
@@ -187,18 +192,21 @@ def in_use(path, running):
     folders, commands = running
     real = os.path.realpath(path)
     for pid, folder in folders.items():
-        if inside(folder, real):
+        if inside(folder.casefold(), real.casefold()):         # macOS: one folder, however its name is cased
             return f"in use: process {pid} works in it"
-    for name in {path, real}:
-        named = re.compile(re.escape(name) + r"(?![\w-]|\.\w)")     # never a neighbour whose name only starts the same
-        for pid, command in commands.items():
-            if named.search(command):
-                return f"in use: the command line of process {pid} names it"
+    names = "|".join(re.escape(name) for name in {path, real, re.sub("^/private/", "/", real)})     # macOS: /tmp, /var
+    for pid, command in commands.items():
+        named = names
+        if folders.get(pid, "").startswith("/"):
+            named += r"|(?<![\w/-])(?:\./)?" + re.escape(os.path.relpath(real, folders[pid]))
+        # Whole names only: never a neighbour whose name starts the same.
+        if re.search(f"(?:{named})" + r"(?![\w-]|\.\w)", command, re.I):
+            return f"in use: the command line of process {pid} names it"
     return None
 
 
 def copies(repo, entries, folders):
-    """The plain copies of the repository beside its worktrees, in the temp directory and in `folders`."""
+    """The copies of the repository beside its worktrees, in the temp directory and in `folders`."""
     names = set(git(repo, "ls-tree", "--name-only", "-z", "HEAD", check=False).stdout.split("\0")) - {""}
     known = {os.path.realpath(e["worktree"]) for e in entries}
     found = set()
@@ -208,46 +216,68 @@ def copies(repo, entries, folders):
         except OSError:
             continue
         for path in paths:
-            if path not in known and not os.path.lexists(os.path.join(path, ".git")):
+            if path not in known:
                 try:
-                    held_names = names & set(os.listdir(path))
+                    shared = names & set(os.listdir(path))
                 except OSError:
                     continue
-                if len(held_names) > max(1, len(names) / 2):
+                if len(shared) > 1 and len(shared) >= len(names) * 3 / 4:
                     found.add(path)
     return sorted(found)
 
 
 def links_out(folders):
-    """(link, the paths it leads to) for every symlink in `folders` that leads out of its own folder: where it points
-    itself, and where it ends, which differ when it points at another link."""
+    """(link, the paths it leads to) for every symlink in one of `folders` that leads into another of them: where it
+    points itself, and where it ends, which differ when it points at another link. One folder can sit inside another
+    (.worktrees/ in the main checkout): a path belongs to the innermost."""
     roots, found = {os.path.realpath(f) for f in folders}, []
+
+    def home(path):
+        return max((r for r in roots if inside(path, r)), key=len, default=None)
+
     for root in roots:
-        todo = [root]
+        todo = [(root, True)]                  # a folder, and whether to read below its own entries
         while todo:
-            folder = todo.pop()
+            folder, below = todo.pop()
             try:
                 items = list(os.scandir(folder))
             except OSError:
                 continue
             for item in items:
                 if item.is_symlink():
-                    first = os.path.join(folder, os.readlink(item.path))
+                    try:
+                        first = os.path.join(folder, os.readlink(item.path))
+                    except OSError:            # gone since it was listed
+                        continue
                     ends = {os.path.join(os.path.realpath(os.path.dirname(first)), os.path.basename(first)),
                             os.path.realpath(item.path)}
-                    ends = {end for end in ends if not inside(end, root)}
+                    ends = {end for end in ends if home(end) not in (None, root)}
                     if ends:
                         found.append((item.path, ends))
                 elif item.is_dir(follow_symlinks=False) and item.name != ".git" and item.path not in roots \
-                        and os.path.basename(folder) not in REGENERABLE:
-                    todo.append(item.path)
+                        and (below or item.name.startswith("@")):        # node_modules/@scope/package
+                    todo.append((item.path, below and item.name not in REGENERABLE))
     return found
 
 
-def occupied(repo, entry, protected, running, links):
+def unfinished(path):
+    """What `git status` leaves out of a clean answer: an edit it was told to overlook, a git operation under way."""
+    listed = git(path, "ls-files", "-v", "-z", check=False).stdout.split("\0")
+    hidden = [line[2:] for line in listed if line and (line[0] == "S" or line[0].islower())
+              and os.path.lexists(os.path.join(path, line[2:]))]
+    if hidden:
+        return f"not clean: files git was told to overlook, maybe edited ({', '.join(hidden[:5])})"
+    where = git(path, "rev-parse", "--absolute-git-dir", check=False).stdout.strip()
+    for name in ("rebase-merge", "rebase-apply", "sequencer", "MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "BISECT_LOG"):
+        if os.path.lexists(os.path.join(where, name)):
+            return f"in the middle of a git operation ({name})"
+    return None
+
+
+def why_not_done(repo, entry, protected, running, links):
     """Why whoever is done with the worktree can't remove it, or None."""
     path, head = entry["worktree"], str(entry.get("HEAD", ""))
-    why = held(entry, protected)
+    why = held(entry, protected) or unfinished(path)
     if why:
         return why
     if not git(repo, "for-each-ref", "--count=1", "--contains", head, "refs/heads", "refs/tags", "refs/remotes",
@@ -293,7 +323,7 @@ def main():
     if args.action == "unused":
         unused, kept, running = [], [], processes()
         for entry in entries[1:]:
-            why = occupied(repo, entry, protected, running, links)
+            why = why_not_done(repo, entry, protected, running, links)
             row = {"path": entry["worktree"], "branch": branch_of(entry)}
             if why:
                 kept.append({**row, "why": why})
@@ -302,15 +332,15 @@ def main():
         print(json.dumps({"unused": unused, "kept": kept,
                           "copies": [{"path": path, "size_kb": size_kb(path)} for path in plain]}, indent=1))
         return
-    by_path = {os.path.realpath(e["worktree"]): e for e in entries}
     removed, refused = [], {}
-    for path in args.paths:
+    for path in dict.fromkeys(args.paths):
+        by_path = {os.path.realpath(e["worktree"]): e for e in worktrees(repo)}      # as it is now: HEAD may have moved
         entry = by_path.get(os.path.realpath(path))
         if entry is None:
             refused[path] = "not a worktree of this repository"
             continue
         if args.action == "done":
-            reason, why = "done", occupied(repo, entry, protected, processes(), links)
+            reason, why = "done", why_not_done(repo, entry, protected, processes(), links)
         else:
             reason, why = judge(repo, entry, base, protected)
         if why:
@@ -318,8 +348,11 @@ def main():
             continue
         out = git(repo, "worktree", "remove", entry["worktree"], check=False)
         if out.returncode != 0:
-            refused[path] = out.stderr.strip()
+            still = entry["worktree"] in (e["worktree"] for e in worktrees(repo))
+            refused[path] = ("" if still else "partly removed, git lists it no more and some files are left: ") + out.stderr.strip()
             continue
+        if args.action == "done":
+            print(f"removed {path}", file=sys.stderr, flush=True)
         if reason == "merged" and branch_of(entry):
             git(repo, "branch", "-d", branch_of(entry), check=False)
         removed.append(path if args.action == "remove" else

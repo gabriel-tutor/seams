@@ -13,7 +13,7 @@ Every worktree is a full checkout, often with its own dependencies, and nothing 
 
 You are done when your work there is handed over, pushed, merged, or failed and reported, or the comparison it was made for has ended, and nobody works in it after you. A parallel run's builder leaves its worktree to the main conversation, which still integrates there.
 
-1. Commit what is worth keeping to its branch, by name, unfinished work too. A detached HEAD with commits of its own gets a branch first: `git -C <path> branch <name>`. Delete what you made there only to work (a probe, a link to another folder's dependencies), stop what you started there, and leave it: run the next step from the main checkout, after the platform's own exit tool when your session runs inside the worktree.
+1. Commit what is worth keeping to its branch, by name, unfinished work too. A detached HEAD with commits of its own gets a branch first: `git -C <path> branch <name>`. Delete what you made there only to work (a probe, a link to another folder's dependencies), copy out any `*.log` you still need (it goes with the build's own ignored files), stop what you started there, and leave it: run the next step from the main checkout, after the platform's own exit tool when your session runs inside the worktree.
 2. Remove it:
 
    ```bash
@@ -24,7 +24,7 @@ You are done when your work there is handed over, pushed, merged, or failed and 
 
 ## What stays
 
-The script refuses, and says why: the main or the current worktree; a locked one; one with uncommitted or untracked files, or ignored files a build doesn't regenerate (a `.env`, a local database, notes); one at a commit no branch, tag or remote ref contains; one in use by a process, or whose use could not be checked; one whose files other folders link to (a shared `node_modules`: removing it breaks them all).
+The script refuses, and says why: the main or the current worktree; a locked one; one with uncommitted or untracked files, or ignored files a build doesn't regenerate (a `.env`, a local database, notes); one in the middle of a rebase or a merge; one at a commit no branch, tag or remote ref contains; one in use by a process, or whose use could not be checked; one whose files another worktree or a copy of the repository links to (a shared `node_modules`: removing it breaks them all). A link from anywhere else it can't know: if you made one, remove it first. And a worktree the user asked to keep, or the host manages itself, stays.
 
 A refusal is reported, not worked around: never `--force`, never `rm -rf` on a worktree, never unlock one you didn't lock, never delete someone else's files to make it clean. When a guard or a permission refuses the removal, report that too, and ask no other agent to do it.
 
@@ -38,7 +38,7 @@ Their request is the yes for the whole repository. From the main checkout:
 python3 -B ${CLAUDE_PLUGIN_ROOT}/skills/finishing-a-development-branch/scripts/sweep_worktrees.py unused [<folder>...]
 ```
 
-It removes nothing: `unused` is what `done` would take, with sizes, merged or not; `kept` is the rest, each with its reason; `copies` is plain copies of the repository that are no worktree, found beside the worktrees, in the temp directory and in each folder you name (your scratch folder). Run `done` on the unused ones, except any that a running agent or an active progress file still names, or that was just made for work about to start. Then report the space freed, what stays and why, and the copies with their sizes: a copy is never deleted here, since git can't say what in it exists nowhere else.
+It removes nothing: `unused` is what `done` would take, with sizes, merged or not; `kept` is the rest, each with its reason; `copies` is copies of the repository that are no worktree (an unpacked archive, a copied folder, a clone), found beside the worktrees, in the temp directory and in each folder you name (your scratch folder). Run `done` on the unused ones, except any that a running agent or an active progress file still names, or that was just made for work about to start; one you can't tell about stays and is reported. Then report the space freed, what stays and why, and the copies with their sizes: a copy is never deleted here, since git can't say what in it exists nowhere else.
 
 ## Comparing two versions
 
