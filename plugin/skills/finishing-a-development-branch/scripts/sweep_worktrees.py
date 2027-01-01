@@ -7,35 +7,42 @@
     sweep_worktrees.py unused [DIR...] [--repo DIR]               JSON: {"unused": [{path, branch, size_kb}], "kept": [{path, branch, why}],
                                                                          "copies": [{path, size_kb}]}
 
-`list` and `remove` are the sweep of merged work. A candidate is clean and merged. Clean: `git status` succeeds and shows nothing uncommitted or untracked, and any
-ignored file is throwaway, since `git worktree remove` deletes ignored files: one a build or a test run writes anew
-(node_modules/, caches, build output, test-results/, *.log), or a folder of any name that holds only such files. A name
-a person gives a folder too (build, dist, target, coverage, test-results, playwright-report) counts only where the
-ignore rule names it; any other way in, the files inside are looked at. Beside *.log files in an ignored folder a log rotator's own record counts
-as well: .<40 hex digits>-audit.json, as winston-daily-rotate-file 5.0.0 names it (daily-rotate-file.js, `audit_file`)
-and file-stream-rotator 0.6.1 writes it (FileStreamRotator.js, `writeAuditLog`): a JSON object of `keep`, `auditLog` (its
-own path), `files` (each a `date`, a `name` and a `hash`) and `hashType`, and nothing else. What can't be read, or an
-answer git did not give in full, is never throwaway. A
-committed .DS_Store that the Mac changed or deleted doesn't count as a change: git would still refuse, so just before
+`list` and `remove` are the sweep of merged work. A candidate is clean and merged.
+
+Merged: its HEAD is a commit of the base branch, local or on origin, and work was committed in it (a worktree just made
+sits at the base's tip too), or its branch's pull request was merged on GitHub at this very HEAD (a squash merge). The
+main worktree, the current one, a locked one and one missing on disk never are. `remove` checks each path again, runs
+`git worktree remove` without force and deletes the branch with -d (which refuses one not fully merged); it prunes
+nothing else.
+
+Clean: nothing uncommitted or untracked, no file git was told to overlook, no rebase, merge or the like under way, and
+every ignored file throwaway, since `git worktree remove` deletes ignored files. What can't be read, and an answer git
+did not give in full, count against it. Throwaway is:
+- a *.log, *.pyc or .DS_Store file;
+- a folder only tools make (node_modules, a venv, caches), unread;
+- a folder whose name a person uses too (build, dist, target, coverage, test-results, playwright-report), unread, where
+  the ignore rule names that folder itself;
+- any other folder that holds nothing but these, and, beside its *.log files, a log rotator's own record:
+  .<40 hex digits>-audit.json, as winston-daily-rotate-file 5.0.0 names it (daily-rotate-file.js, `audit_file`) and
+  file-stream-rotator 0.6.1 writes it (FileStreamRotator.js, `writeAuditLog`): a JSON object of `keep`, `auditLog` (a path
+  ending in its own name), `files` (each a `date`, a `name` and a `hash`) and `hashType`, and nothing else.
+A committed .DS_Store that the Mac changed or deleted doesn't count as a change. Git would still refuse, so just before
 the removal exactly those files are put back as committed (`git checkout -- <them>`), never forced. A staged or
-untracked one does count. Merged: its HEAD is a commit of the base branch, local or on origin, and work was committed in it
-(a worktree just made sits at the base's tip too), or its branch's pull request was merged on GitHub at this very HEAD
-(a squash merge). The main worktree, the current one, a locked one and one missing on disk never are. `remove`
-checks each path again, runs `git worktree remove` without force and deletes the branch with -d (which refuses one
-not fully merged); it prunes nothing else.
+untracked one does count.
 
 `done` (seams:clean-worktrees) removes a worktree whose user is finished with it, merged or not, and leaves its branch,
 which holds the commits. It refuses, with the reason: the main or current worktree, a locked one, one not clean (as
-above, and no edit git was told to overlook), one in the middle of a rebase, a merge or the like, one at a commit no
-branch, tag or remote ref contains, one in use (a process works in it or names it on its command line, this script's own
-callers apart; without lsof or ps use can't be checked, so it refuses), and one that a link in another folder leads
-into, such as a shared node_modules. The folders searched for links are the repository's other worktrees and its
-copies, a build's own folders (node_modules) for their packages only. What it can't see: an agent that works in a
-worktree by absolute paths, which runs no process there between its commands; another user's processes, where lsof
-hides them; a commit made on a detached HEAD that was then left for a branch. Whoever calls `done` knows the worktree
-is theirs. Each removal is also said on stderr as it happens, so a run cut short still told what went. Where git
-stops halfway (the Mac writes a .DS_Store into a folder being deleted: "Directory not empty"), it has already dropped
-the worktree from its list: the folder left is reported with its size, never deleted here.
+above), one at a commit no branch, tag or remote ref contains, one in use (a process works in it or names it on its
+command line, this script's own callers apart; without lsof or ps use can't be checked, so it refuses), and one that a
+link in another folder leads into, such as a shared node_modules. The folders searched for links are the repository's
+other worktrees and its copies, a build's own folders (node_modules) for their packages only. Each removal is also said
+on stderr as it happens, so a run cut short still told what went. Where git stops halfway (the Mac writes a .DS_Store
+into a folder being deleted: "Directory not empty"), it has already dropped the worktree from its list: the folder left
+is reported with its size, never deleted here.
+
+What `done` can't see: an agent that works in a worktree by absolute paths, which runs no process there between its
+commands; another user's processes, where lsof hides them; a link inside a folder it may not read; a commit made on a
+detached HEAD that was then left for a branch. Whoever calls it knows the worktree is theirs.
 
 `unused` removes nothing: it shows what `done` would take and what holds the rest, and the copies: folders git doesn't
 list as worktrees that hold at least three quarters of the repository's top-level names, found beside the worktrees,
@@ -65,7 +72,9 @@ AMBIGUOUS = {"dist", "build", "coverage", "target", "test-results", "playwright-
 
 def git(repo, *args, check=True, stdin=None):
     out = subprocess.run(["git", "--no-optional-locks", "-C", str(repo), *args], capture_output=True,
-                         encoding="utf-8", errors="surrogateescape", input=stdin)
+                         input=None if stdin is None else stdin.encode("utf-8", "surrogateescape"))
+    # Decoded here: text mode would turn a carriage return in a file's name into a line feed.
+    out.stdout, out.stderr = (b.decode("utf-8", "surrogateescape") for b in (out.stdout, out.stderr))
     if check and out.returncode != 0:
         print(f"git {' '.join(args)}: {out.stderr.strip()}", file=sys.stderr)
         raise SystemExit(1)
@@ -151,7 +160,7 @@ def rotator_record(folder, file, files):
         return False
     try:
         with open(os.path.join(folder, file), encoding="utf-8") as f:
-            record = json.load(f)
+            record = json.load(f, object_pairs_hook=lambda pairs: dict(pairs) if len(dict(pairs)) == len(pairs) else None)
     except (OSError, ValueError, RecursionError):
         return False
     shaped = lambda value, *keys: isinstance(value, dict) and set(value) == set(keys)
@@ -220,7 +229,7 @@ def held(entry, protected):
         return "locked"
     if entry.get("prunable") or not os.path.isdir(path):
         return "missing on disk (`git worktree prune` clears it)"
-    return unclean(path)
+    return unclean(path) or unfinished(path)
 
 
 def judge(repo, entry, base, protected):
@@ -374,7 +383,7 @@ def unfinished(path):
 def why_not_done(repo, entry, protected, running, links):
     """Why whoever is done with the worktree can't remove it, or None."""
     path, head = entry["worktree"], str(entry.get("HEAD", ""))
-    why = held(entry, protected) or unfinished(path)
+    why = held(entry, protected)
     if why:
         return why
     if not git(repo, "for-each-ref", "--count=1", "--contains", head, "refs/heads", "refs/tags", "refs/remotes",

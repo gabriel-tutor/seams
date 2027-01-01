@@ -151,6 +151,15 @@ class SweepTest(Repository):
         self.assertEqual(json.loads(out.stdout), {"removed": [str(path), str(other)], "refused": {}})
         self.assertEqual(git(self.main, "branch", "--list", "done", "other"), "")
 
+    def test_an_edit_git_was_told_to_overlook_is_not_offered_and_not_removed(self):
+        path = self.worktree("overlooked", merge=True)
+        git(path, "update-index", "--assume-unchanged", "a.txt")
+        (path / "a.txt").write_text("local settings\n")
+        self.assertEqual(self.listed(), {})
+        out = json.loads(self.sweep("remove", str(path)).stdout)
+        self.assertIn("a.txt", out["refused"][str(path)])
+        self.assertEqual((path / "a.txt").read_text(), "local settings\n")
+
     def test_remove_never_touches_the_main_worktree(self):
         out = self.sweep("remove", str(self.main))
         self.assertTrue((self.main / "a.txt").exists())
@@ -415,6 +424,7 @@ class DoneTest(Repository):
                                 ("kept", record.replace('"amount": 30', '"amount": 30, "why": "only here"'), True),
                                 ("noted", record.replace('"hash": "ab"', '"hash": "ab", "note": "only here"'), True),
                                 ("words", record.replace('"files": [', '"files": ["only here", '), True),
+                                ("twice", record.replace('"keep"', '"files": ["only here"], "keep"'), True),
                                 ("deep", "[" * 200_000, True),
                                 ("more", record.replace('"keep"', '"notes": "only here", "keep"'), True)):
             with self.subTest(name=name):
@@ -578,6 +588,15 @@ class DoneTest(Repository):
         git(path, "update-index", "--skip-worktree", "a.txt")
         (path / "a.txt").write_text("local settings\n")
         self.refused(path, "not clean", "a.txt")
+
+    def test_an_overlooked_edit_to_a_file_with_a_carriage_return_in_its_name_stays(self):
+        (self.main / "Icon\r").write_text("icon\n")
+        git(self.main, "add", "Icon\r")
+        git(self.main, "commit", "-qm", "icon")
+        path = self.worktree("icon")
+        git(path, "update-index", "--skip-worktree", "Icon\r")
+        (path / "Icon\r").write_text("edited\n")
+        self.refused(path, "not clean", "Icon\r")
 
     def test_one_in_the_middle_of_a_git_operation_stays(self):
         path = self.worktree("midway")
