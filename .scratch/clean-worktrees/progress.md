@@ -14,6 +14,8 @@ Updated: 2027-01-02
 5. Mine (build): the processes named are only by id, never their command lines, which can hold secrets.
 6. Review fixes (standards, spec, correctness and data loss): a link from the main checkout into a worktree inside it, and one under a package scope, hold the worktree; so do a relative path on a command line, an edit git was told to overlook and an operation under way; HEAD is read again before each removal; a removal git could not finish says so; each removal is said as it happens; copied checkouts and clones count as copies; finishing and clean-worktrees name each other, and a host's or a kept worktree stays.
 7. Left from the review, with the reason: `*.log` still counts as a build's own, as in the sweep, and the skill says to copy a needed one out first; a commit made on a detached HEAD that was then left for a branch is not looked for, since a failed integration leaves one each time; another user's processes are as visible as lsof makes them; the script's shape (one main for four actions) is as it was.
+8. The lead's rulings on the open question (2027-01-02, session message): an ignored folder is throwaway when every file in it is by the rule for single files, never by the name `logs`; `test-results`, `playwright-report` and `coverage` are by name. A committed `.DS_Store` the Mac changed doesn't hold a worktree: exactly those files are put back before the removal, never forced. A folder left when git stops halfway is reported with its size, never deleted.
+9. Mine: the sweep's `list` and `remove` share that rule of clean, so there is one; a staged or an untracked `.DS_Store` still holds a worktree, since putting back as committed can't answer those; the put-back runs no git hook.
 
 ## Auto-answered
 
@@ -29,7 +31,7 @@ Updated: 2027-01-02
 
 ## Open questions
 
-- Should `logs/` and `test-results/` count as files a build regenerates? Today they hold a worktree back, in `list` as in `done`.
+- None.
 
 ## Facts
 

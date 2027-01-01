@@ -8,8 +8,11 @@
                                                                          "copies": [{path, size_kb}]}
 
 `list` and `remove` are the sweep of merged work. A candidate is clean and merged. Clean: `git status` succeeds and shows nothing uncommitted or untracked, and any
-ignored file is one a build regenerates (node_modules/, caches, build output), since `git worktree remove` deletes
-ignored files. Merged: its HEAD is a commit of the base branch, local or on origin, and work was committed in it
+ignored file is throwaway, since `git worktree remove` deletes ignored files: one a build or a test run writes anew
+(node_modules/, caches, build output, test-results/, *.log), or a folder of any name that holds only such files. A
+committed .DS_Store that the Mac changed or deleted doesn't count as a change: git would still refuse, so just before
+the removal exactly those files are put back as committed (`git checkout -- <them>`), never forced. A staged or
+untracked one does count. Merged: its HEAD is a commit of the base branch, local or on origin, and work was committed in it
 (a worktree just made sits at the base's tip too), or its branch's pull request was merged on GitHub at this very HEAD
 (a squash merge). The main worktree, the current one, a locked one and one missing on disk never are. `remove`
 checks each path again, runs `git worktree remove` without force and deletes the branch with -d (which refuses one
@@ -24,7 +27,9 @@ into, such as a shared node_modules. The folders searched for links are the repo
 copies, a build's own folders (node_modules) for their packages only. What it can't see: an agent that works in a
 worktree by absolute paths, which runs no process there between its commands; another user's processes, where lsof
 hides them; a commit made on a detached HEAD that was then left for a branch. Whoever calls `done` knows the worktree
-is theirs. Each removal is also said on stderr as it happens, so a run cut short still told what went.
+is theirs. Each removal is also said on stderr as it happens, so a run cut short still told what went. Where git
+stops halfway (the Mac writes a .DS_Store into a folder being deleted: "Directory not empty"), it has already dropped
+the worktree from its list: the folder left is reported with its size, never deleted here.
 
 `unused` removes nothing: it shows what `done` would take and what holds the rest, and the copies: folders git doesn't
 list as worktrees that hold at least three quarters of the repository's top-level names, found beside the worktrees,
@@ -47,7 +52,7 @@ sys.dont_write_bytecode = True
 
 REGENERABLE = {"node_modules", ".venv", "venv", "__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache", ".tox",
                "dist", "build", ".next", ".nuxt", ".turbo", ".parcel-cache", ".cache", "coverage", "target", ".gradle",
-               ".expo", ".DS_Store"}
+               ".expo", ".DS_Store", "test-results", "playwright-report"}
 
 
 def git(repo, *args, check=True):
@@ -97,20 +102,70 @@ def pr_merged_at(repo, branch, head):
         return False
 
 
-def unclean(path):
-    """Why the worktree is not clean, or None."""
-    out = git(path, "status", "--porcelain", "--ignored", "--untracked-files=normal", check=False)
+def changes(path):
+    """[(git's two-letter code, file)] from `git status`, ignored files included, or a text saying why it failed."""
+    out = git(path, "status", "--porcelain", "-z", "--ignored", "--untracked-files=normal", check=False)
     if out.returncode != 0:
         return "git status failed: " + out.stderr.strip()
-    work = [line[3:] for line in out.stdout.splitlines() if not line.startswith("!! ")]
+    found, fields = [], iter(out.stdout.split("\0"))
+    for field in filter(None, fields):
+        found.append((field[:2], field[3:]))
+        if "R" in field[:2] or "C" in field[:2]:               # a rename or copy names its source next
+            next(fields, None)
+    return found
+
+
+def by_the_mac(code, name):
+    """A committed .DS_Store changed or deleted in the folder only, never staged."""
+    return code in (" M", " D") and os.path.basename(name) == ".DS_Store"
+
+
+def throwaway(name):
+    return name in REGENERABLE or name.endswith((".pyc", ".log"))
+
+
+def irreplaceable(path, name):
+    """The first thing an ignored entry holds that no build or test run writes anew, or None."""
+    full = os.path.join(path, name.rstrip("/"))
+    if not os.path.isdir(full) or os.path.islink(full):
+        return None if throwaway(os.path.basename(full)) else name
+    if os.path.basename(full) in REGENERABLE:
+        return None
+    unread = []
+    for folder, folders, files in os.walk(full, onerror=unread.append):
+        folders[:] = [f for f in folders if f not in REGENERABLE]
+        links = [f for f in folders if os.path.islink(os.path.join(folder, f))]      # os.walk never enters them
+        for file in files + links:
+            if not throwaway(file):
+                return os.path.relpath(os.path.join(folder, file), path)
+    return name if unread else None
+
+
+def unclean(path):
+    """Why the worktree is not clean, or None."""
+    found = changes(path)
+    if isinstance(found, str):
+        return found
+    work = [name for code, name in found if code != "!!" and not by_the_mac(code, name)]
     if work:
         return f"not clean: uncommitted or untracked files ({', '.join(work[:5])})"
-    kept = []
-    for line in out.stdout.splitlines():
-        name = line[3:].strip('"').rstrip("/").split("/")[-1]      # git quotes a path with a space
-        if name not in REGENERABLE and not name.endswith((".pyc", ".log")):
-            kept.append(line[3:])
+    kept = list(filter(None, (irreplaceable(path, name) for code, name in found if code == "!!")))
     return f"not clean: ignored files would be deleted ({', '.join(kept[:5])})" if kept else None
+
+
+def remove(repo, path):
+    """Remove the worktree without force; why it is not gone, or None."""
+    found = changes(path)
+    back = [] if isinstance(found, str) else [name for code, name in found if by_the_mac(code, name)]
+    if back:
+        git(path, "-c", "core.hooksPath=/dev/null", "--literal-pathspecs", "checkout", "--", *back, check=False)
+    out = git(repo, "worktree", "remove", path, check=False)
+    if out.returncode == 0:
+        return None
+    if any(e["worktree"] == path for e in worktrees(repo)):
+        return out.stderr.strip()
+    return (f"partly removed: git lists it no more, but the folder {path} is left ({size_kb(path)} KB), not deleted "
+            f"here: {out.stderr.strip()}")
 
 
 def committed_in(path):
@@ -350,10 +405,9 @@ def main():
         if why:
             refused[path] = why
             continue
-        out = git(repo, "worktree", "remove", entry["worktree"], check=False)
-        if out.returncode != 0:
-            still = entry["worktree"] in (e["worktree"] for e in worktrees(repo))
-            refused[path] = ("" if still else "partly removed, git lists it no more and some files are left: ") + out.stderr.strip()
+        why = remove(repo, entry["worktree"])
+        if why:
+            refused[path] = why
             continue
         if args.action == "done":
             print(f"removed {path}", file=sys.stderr, flush=True)

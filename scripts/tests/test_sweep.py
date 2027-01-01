@@ -257,6 +257,68 @@ class DoneTest(Repository):
         self.refused(database, "local.sqlite")
         self.assertEqual(self.done(deps)["refused"], {})
 
+    def test_an_ignored_folder_goes_when_every_file_in_it_is_throwaway_whatever_its_name(self):
+        self.ignore("logs/", "odd.log/", "test-results/", "playwright-report/")
+        plain, mixed, disguised, tests = (self.worktree(n) for n in ("plain", "mixed", "disguised", "tests"))
+        for path in (plain, mixed):
+            (path / "logs" / "night" / "__pycache__").mkdir(parents=True)
+            (path / "logs" / "run.log").write_text("x\n")
+            (path / "logs" / "night" / ".DS_Store").write_text("x\n")
+            (path / "logs" / "night" / "__pycache__" / "data.bin").write_text("x\n")
+        (mixed / "logs" / "night" / "notes.md").write_text("only here\n")
+        (disguised / "odd.log").mkdir()
+        (disguised / "odd.log" / "notes.md").write_text("only here\n")
+        for folder in ("test-results", "playwright-report"):
+            (tests / folder).mkdir()
+            (tests / folder / "report.html").write_text("x\n")
+        self.refused(mixed, "not clean", "logs/night/notes.md")
+        self.refused(disguised, "not clean", "odd.log/notes.md")
+        self.assertEqual(self.done(plain, tests)["refused"], {})
+
+    def finder(self, name):
+        """A worktree with two committed .DS_Store files, one in a folder git would read as a pattern."""
+        path = self.worktree(name)
+        for folder in (path, path / "a [b]*"):
+            folder.mkdir(exist_ok=True)
+            (folder / ".DS_Store").write_text("committed\n")
+        git(path, "add", ".DS_Store", "a [b]*/.DS_Store")
+        git(path, "commit", "-qm", "finder files")
+        return path
+
+    def test_committed_ds_store_files_the_mac_changed_do_not_hold_it(self):
+        path = self.finder("browsed")
+        hook = self.main / ".git" / "hooks" / "post-checkout"
+        hook.parent.mkdir(exist_ok=True)
+        hook.write_text(f"#!/bin/sh\ntouch '{self.tmp}/hook-ran'\n")
+        hook.chmod(0o755)
+        (path / ".DS_Store").write_text("changed by the Mac\n")
+        (path / "a [b]*" / ".DS_Store").unlink()
+        self.assertEqual(self.unused()["kept"], [])
+        self.assertEqual((path / ".DS_Store").read_text(), "changed by the Mac\n")      # a list changes nothing
+        self.assertEqual(self.done(path)["refused"], {})
+        self.assertFalse(path.exists())
+        self.assertFalse((self.tmp / "hook-ran").exists())
+
+    def test_other_changes_beside_them_hold_it_and_nothing_is_put_back(self):
+        path = self.finder("working")
+        (path / ".DS_Store").write_text("changed by the Mac\n")
+        (path / "working.txt").write_text("real work\n")
+        self.refused(path, "not clean", "working.txt")
+        self.assertEqual((path / ".DS_Store").read_text(), "changed by the Mac\n")
+
+    def test_a_staged_or_untracked_ds_store_holds_it(self):
+        staged, untracked = self.finder("staged"), self.worktree("untracked")
+        (staged / ".DS_Store").write_text("added on purpose\n")
+        git(staged, "add", ".DS_Store")
+        (untracked / ".DS_Store").write_text("x\n")
+        self.refused(staged, "not clean", ".DS_Store")
+        self.refused(untracked, "not clean", ".DS_Store")
+
+    def test_a_renamed_file_holds_it_under_its_new_name(self):
+        path = self.worktree("renamed")
+        git(path, "mv", "a.txt", "new name.txt")
+        self.refused(path, "not clean", "new name.txt")
+
     def test_a_commit_on_no_ref_stays_until_it_has_a_branch(self):
         path = self.worktree("loose")
         git(path, "checkout", "-q", "--detach")
@@ -382,7 +444,22 @@ class DoneTest(Repository):
         (sealed / "x").write_text("x\n")
         sealed.chmod(0o555)
         self.addCleanup(lambda: sealed.exists() and sealed.chmod(0o755))
-        self.refused(path, "partly removed")
+        self.refused(path, "partly removed", str(path), "KB")
+
+    def test_remains_the_mac_left_while_git_deleted_are_reported_and_not_deleted(self):
+        path = self.worktree("remains")
+        real = shutil.which("git")
+        (self.bin / "git").write_text(                         # git, and the Mac writing into the folder as it goes
+            "#!/bin/sh\n"
+            f"'{real}' \"$@\" || exit 1\n"
+            "case \"$*\" in *'worktree remove'*)\n"
+            f"  mkdir '{path}'; echo x > '{path}/.DS_Store'\n"
+            f"  echo \"error: failed to delete '{path}': Directory not empty\" >&2; exit 255;;\n"
+            "esac\n")
+        (self.bin / "git").chmod(0o755)
+        self.refused(path, "partly removed", str(path), "KB", "Directory not empty")
+        self.assertTrue((path / ".DS_Store").exists())
+        self.assertIn("remains", git(self.main, "branch", "--list", "remains"))
 
     def test_a_path_given_twice_is_reported_once(self):
         path = self.worktree("twice")
