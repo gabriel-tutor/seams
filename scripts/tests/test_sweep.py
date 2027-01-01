@@ -275,6 +275,19 @@ class DoneTest(Repository):
         self.refused(disguised, "not clean", "odd.log/notes.md")
         self.assertEqual(self.done(plain, tests)["refused"], {})
 
+    def test_a_build_s_folder_name_inside_another_ignored_folder_proves_nothing(self):
+        self.ignore("private/", "build/")
+        for name, inside in (("nested", "private/target/notes.md"), ("file", "private/build")):
+            with self.subTest(inside=inside):
+                path = self.worktree(name)
+                (path / inside).parent.mkdir(parents=True)
+                (path / inside).write_text("only here\n")
+                self.refused(path, "not clean", inside)
+        built = self.worktree("built")
+        (built / "build").mkdir()
+        (built / "build" / "app.js").write_text("x\n")
+        self.assertEqual(self.done(built)["refused"], {})
+
     def finder(self, name):
         """A worktree with two committed .DS_Store files, one in a folder git would read as a pattern."""
         path = self.worktree(name)
@@ -442,8 +455,9 @@ class DoneTest(Repository):
         sealed = path / "build" / "sealed"
         sealed.mkdir(parents=True)
         (sealed / "x").write_text("x\n")
-        sealed.chmod(0o555)
-        self.addCleanup(lambda: sealed.exists() and sealed.chmod(0o755))
+        (path / "build" / "big").write_bytes(b"x" * 100_000)
+        sealed.chmod(0o000)          # du can't read it all either
+        self.addCleanup(lambda: sealed.parent.exists() and sealed.chmod(0o755))
         self.refused(path, "partly removed", str(path), "KB")
 
     def test_remains_the_mac_left_while_git_deleted_are_reported_and_not_deleted(self):

@@ -53,6 +53,8 @@ sys.dont_write_bytecode = True
 REGENERABLE = {"node_modules", ".venv", "venv", "__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache", ".tox",
                "dist", "build", ".next", ".nuxt", ".turbo", ".parcel-cache", ".cache", "coverage", "target", ".gradle",
                ".expo", ".DS_Store", "test-results", "playwright-report"}
+# Names a person gives a folder too: they say "a build's" of an ignored entry itself, not deep inside another one.
+AMBIGUOUS = {"dist", "build", "coverage", "target", "test-results", "playwright-report"}
 
 
 def git(repo, *args, check=True):
@@ -120,8 +122,8 @@ def by_the_mac(code, name):
     return code in (" M", " D") and os.path.basename(name) == ".DS_Store"
 
 
-def throwaway(name):
-    return name in REGENERABLE or name.endswith((".pyc", ".log"))
+def throwaway(name, names=REGENERABLE):
+    return name in names or name.endswith((".pyc", ".log"))
 
 
 def irreplaceable(path, name):
@@ -131,12 +133,12 @@ def irreplaceable(path, name):
         return None if throwaway(os.path.basename(full)) else name
     if os.path.basename(full) in REGENERABLE:
         return None
-    unread = []
+    unread, sure = [], REGENERABLE - AMBIGUOUS
     for folder, folders, files in os.walk(full, onerror=unread.append):
-        folders[:] = [f for f in folders if f not in REGENERABLE]
+        folders[:] = [f for f in folders if f not in sure]
         links = [f for f in folders if os.path.islink(os.path.join(folder, f))]      # os.walk never enters them
         for file in files + links:
-            if not throwaway(file):
+            if not throwaway(file, sure):
                 return os.path.relpath(os.path.join(folder, file), path)
     return name if unread else None
 
@@ -351,7 +353,7 @@ def why_not_done(repo, entry, protected, running, links):
 
 def size_kb(path):
     out = subprocess.run(["du", "-sk", path], capture_output=True, text=True)
-    return int(out.stdout.split()[0]) if out.returncode == 0 and out.stdout else 0
+    return int(out.stdout.split()[0]) if out.stdout else 0     # with a folder it can't read, du totals the rest
 
 
 def main():
