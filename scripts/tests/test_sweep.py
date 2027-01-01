@@ -144,6 +144,13 @@ class SweepTest(Repository):
         self.assertEqual(json.loads(out.stdout)["removed"], [])
         self.assertIn("not clean", json.loads(out.stdout)["refused"][str(path)])
 
+    def test_remove_still_reports_when_the_repository_was_named_by_the_worktree_it_removed(self):
+        path, other = self.worktree("done", merge=True), self.worktree("other")
+        out = subprocess.run([sys.executable, "-B", str(SWEEP), "remove", str(path), str(other), "--repo", str(path),
+                              "--base", "main"], capture_output=True, text=True, env={**os.environ, **GIT_ENV})
+        self.assertEqual(json.loads(out.stdout)["removed"], [str(path)])
+        self.assertIn(str(other), json.loads(out.stdout)["refused"])
+
     def test_remove_never_touches_the_main_worktree(self):
         out = self.sweep("remove", str(self.main))
         self.assertTrue((self.main / "a.txt").exists())
@@ -332,6 +339,15 @@ class DoneTest(Repository):
         (path / "node_modules").mkdir()
         (self.main / "node_modules").symlink_to(path / "node_modules")
         self.refused(path, "link", str(self.main / "node_modules"))
+
+    def test_a_link_typed_in_another_case_holds_it_where_case_does_not_count(self):
+        holder, user = self.worktree("holder"), self.worktree("user")
+        if not (self.tmp / "HOLDER").exists():
+            self.skipTest("this file system tells cases apart")
+        self.ignore("node_modules")
+        (holder / "node_modules").mkdir()
+        (user / "node_modules").symlink_to(self.tmp / "HOLDER" / "node_modules")
+        self.refused(holder, str(user / "node_modules"))
 
     def test_a_linked_package_holds_it_under_a_scope_too(self):
         package, user = self.worktree("package"), self.worktree("user")

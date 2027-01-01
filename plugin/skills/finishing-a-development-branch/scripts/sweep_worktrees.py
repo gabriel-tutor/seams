@@ -151,6 +151,9 @@ def judge(repo, entry, base, protected):
 
 
 def inside(path, folder):
+    """Whether `path` is `folder` or in it, however they are cased: on macOS case doesn't count, and elsewhere a match
+    too many only refuses a removal."""
+    path, folder = path.casefold(), folder.casefold()
     return path == folder or path.startswith(folder.rstrip(os.sep) + os.sep)
 
 
@@ -192,7 +195,7 @@ def in_use(path, running):
     folders, commands = running
     real = os.path.realpath(path)
     for pid, folder in folders.items():
-        if inside(folder.casefold(), real.casefold()):         # macOS: one folder, however its name is cased
+        if inside(folder, real):
             return f"in use: process {pid} works in it"
     names = "|".join(re.escape(name) for name in {path, real, re.sub("^/private/", "/", real)})     # macOS: /tmp, /var
     for pid, command in commands.items():
@@ -334,7 +337,7 @@ def main():
         return
     removed, refused = [], {}
     for path in dict.fromkeys(args.paths):
-        by_path = {os.path.realpath(e["worktree"]): e for e in worktrees(repo)}      # as it is now: HEAD may have moved
+        by_path = {os.path.realpath(e["worktree"]): e for e in worktrees(entries[0]["worktree"])}   # as it is now: HEAD moves
         entry = by_path.get(os.path.realpath(path))
         if entry is None:
             refused[path] = "not a worktree of this repository"
@@ -348,7 +351,7 @@ def main():
             continue
         out = git(repo, "worktree", "remove", entry["worktree"], check=False)
         if out.returncode != 0:
-            still = entry["worktree"] in (e["worktree"] for e in worktrees(repo))
+            still = entry["worktree"] in (e["worktree"] for e in worktrees(entries[0]["worktree"]))
             refused[path] = ("" if still else "partly removed, git lists it no more and some files are left: ") + out.stderr.strip()
             continue
         if args.action == "done":
